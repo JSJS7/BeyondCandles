@@ -42,3 +42,7 @@ __screenshots__/
 # System files
 .DS_Store
 Thumbs.db
+
+# Data files of the public site, written by `export-static`: they hold the vendor's prices,
+# which must never enter the public history of the repository (DEC-48, N180).
+/public/data/

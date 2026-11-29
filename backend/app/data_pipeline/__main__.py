@@ -162,6 +162,10 @@ def run_command(args):
         from .backtest_result import save_backtest
 
         result = save_backtest()
+    elif args.command == "export-static":
+        from .static_export import export_static
+
+        result = export_static(check=args.check, check_all=args.all)
     elif args.command == "inspect-db":
         from .verification import inspect_db
 
@@ -213,6 +217,7 @@ def main():
             "save-screener-grid",
             "compare-screener-grid",
             "save-backtest",
+            "export-static",
             "inspect-db",
             "verify-db",
         ),
@@ -248,9 +253,22 @@ def main():
             "the files on disk and fail if any differs beyond its run timestamp"
         ),
     )
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help=(
+            "With export-static --check: compare the screener of every session, not only "
+            "the last session of each month, and verify the database (about 13 min; "
+            "before a deploy)"
+        ),
+    )
     args = parser.parse_args()
-    if args.check and args.command not in CHECKABLE_COMMANDS:
-        parser.error("--check works only with: " + ", ".join(CHECKABLE_COMMANDS))
+    # export-static compares its own files; the other commands hold their JSON writes.
+    checkable = (*CHECKABLE_COMMANDS, "export-static")
+    if args.check and args.command not in checkable:
+        parser.error("--check works only with: " + ", ".join(checkable))
+    if args.all and not (args.command == "export-static" and args.check):
+        parser.error("--all works only with export-static --check")
     if args.check and (args.fetch or args.refresh):
         parser.error("--check reads the local cache only; omit --fetch and --refresh")
     if args.command == "approve-eps-splits" and args.approved_through is None:
@@ -258,7 +276,7 @@ def main():
 
     try:
         comparison = None
-        if args.check:
+        if args.check and args.command != "export-static":
             from .source_files import held_writes
 
             with held_writes() as comparison:
@@ -315,6 +333,8 @@ def main():
                 return 1
             return 0
         if result.get("status") in ("needs_review", "completed_with_gaps"):
+            return 1
+        if args.command == "export-static" and result.get("status") == "changed":
             return 1
         return 0
     except (ValueError, OSError) as exc:
