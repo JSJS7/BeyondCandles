@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- The accent of the dark theme (bc-primary) and the text colour of the light one (bc-text). -->
+  <rect width="64" height="64" fill="#eda08f"/>
+  <text x="32" y="49" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="50" font-weight="700" fill="#1c1a17">B</text>
+</svg>
