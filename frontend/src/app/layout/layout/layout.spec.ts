@@ -24,7 +24,7 @@ describe('Layout', () => {
     fixture = TestBed.createComponent(Layout);
     component = fixture.componentInstance;
     fixture.detectChanges();
-    TestBed.inject(HttpTestingController).expectOne('/api/stocks').flush([]);
+    TestBed.inject(HttpTestingController).expectOne('/data/stocks.json').flush([]);
     await fixture.whenStable();
   });
 

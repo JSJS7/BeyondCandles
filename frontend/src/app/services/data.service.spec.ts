@@ -2,10 +2,10 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { TimeoutError } from 'rxjs';
-import { ApiService } from './api.service';
+import { DataService } from './data.service';
 
-describe('API request timeout', () => {
-  let api: ApiService;
+describe('Data file download', () => {
+  let data: DataService;
   let http: HttpTestingController;
 
   beforeEach(() => {
@@ -13,7 +13,7 @@ describe('API request timeout', () => {
     TestBed.configureTestingModule({
       providers: [provideHttpClient(), provideHttpClientTesting()],
     });
-    api = TestBed.inject(ApiService);
+    data = TestBed.inject(DataService);
     http = TestBed.inject(HttpTestingController);
   });
 
@@ -22,12 +22,21 @@ describe('API request timeout', () => {
     vi.useRealTimers();
   });
 
-  it('cancels a stalled request after five seconds and reports a timeout to the caller', () => {
-    const onError = vi.fn();
-    api.get('/stocks').subscribe({ error: onError });
-    const request = http.expectOne('/api/stocks');
+  it('reads the file from the root of the site, so deep addresses find it too', () => {
+    const onSuccess = vi.fn();
+    data.get('stocks.json').subscribe(onSuccess);
 
-    vi.advanceTimersByTime(4999);
+    http.expectOne('/data/stocks.json').flush([]);
+
+    expect(onSuccess).toHaveBeenCalledExactlyOnceWith([]);
+  });
+
+  it('cancels a download that takes over twenty seconds and reports a timeout', () => {
+    const onError = vi.fn();
+    data.get('stocks.json').subscribe({ error: onError });
+    const request = http.expectOne('/data/stocks.json');
+
+    vi.advanceTimersByTime(19999);
     expect(onError).not.toHaveBeenCalled();
     expect(request.cancelled).toBe(false);
 
@@ -36,13 +45,13 @@ describe('API request timeout', () => {
     expect(request.cancelled).toBe(true);
   });
 
-  it('delivers a timely response without reporting a later timeout', () => {
+  it('delivers a timely file without reporting a later timeout', () => {
     const onSuccess = vi.fn();
     const onError = vi.fn();
-    api.get('/stocks').subscribe({ next: onSuccess, error: onError });
-    http.expectOne('/api/stocks').flush([]);
+    data.get('stocks.json').subscribe({ next: onSuccess, error: onError });
+    http.expectOne('/data/stocks.json').flush([]);
 
-    vi.advanceTimersByTime(5000);
+    vi.advanceTimersByTime(20000);
     expect(onSuccess).toHaveBeenCalledExactlyOnceWith([]);
     expect(onError).not.toHaveBeenCalled();
   });

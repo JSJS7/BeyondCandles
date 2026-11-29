@@ -2,10 +2,31 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Title } from '@angular/platform-browser';
-import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
+import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
 import { BehaviorSubject } from 'rxjs';
+import { Stock } from '../../models/stock';
 import { period } from '../screener/screener-test-data';
 import { StockDetails } from './stock-details';
+
+const LIST = '/data/stocks.json';
+const CATALOGUE: Stock[] = [
+  { ticker: 'AAPL', name: 'Apple Inc.', exchange: 'NMS', sector: 'Technology' },
+  { ticker: 'BRK-B', name: 'Berkshire Hathaway Inc.', exchange: 'NYSE', sector: 'Financials' },
+  { ticker: 'MSFT', name: 'Microsoft Corporation', exchange: 'NASDAQ', sector: 'Technology' },
+];
+const UNAVAILABLE = { status: 503, statusText: 'Service Unavailable' };
+
+function pricesFile(ticker: string): string {
+  return `/data/stocks/${ticker}/prices.json`;
+}
+
+function financialsFile(ticker: string): string {
+  return `/data/stocks/${ticker}/financials.json`;
+}
+
+function ratiosFile(ticker: string): string {
+  return `/data/stocks/${ticker}/ratios.json`;
+}
 
 describe('Stock details', () => {
   let fixture: ComponentFixture<StockDetails>;
@@ -32,12 +53,12 @@ describe('Stock details', () => {
   });
 
   afterEach(() => {
-    // These tests focus on metadata; complete the independent data sections as empty.
+    // Most tests look at one section; complete the other section files as empty.
     const sectionRequests = http.match(
       (request) =>
-        request.url.endsWith('/prices') ||
-        request.url.endsWith('/financials/annual') ||
-        request.url.endsWith('/ratios/annual'),
+        request.url.endsWith('/prices.json') ||
+        request.url.endsWith('/financials.json') ||
+        request.url.endsWith('/ratios.json'),
     );
     for (const request of sectionRequests) {
       if (!request.cancelled) {
@@ -48,9 +69,18 @@ describe('Stock details', () => {
     vi.restoreAllMocks();
   });
 
-  it('shows a server failure without claiming that the company does not exist', () => {
-    const request = http.expectOne('/api/stocks/AAPL');
-    request.flush({}, { status: 500, statusText: 'Internal Server Error' });
+  function loadCatalogue(stocks: Stock[] = CATALOGUE): void {
+    http.expectOne(LIST).flush(stocks);
+    fixture.detectChanges();
+  }
+
+  function openTicker(ticker: string): void {
+    routeParams.next(convertToParamMap({ ticker }));
+    fixture.detectChanges();
+  }
+
+  it('shows a failed list download without claiming that the company does not exist', () => {
+    http.expectOne(LIST).flush({}, UNAVAILABLE);
     fixture.detectChanges();
 
     const text = fixture.nativeElement.textContent;
@@ -60,47 +90,55 @@ describe('Stock details', () => {
     expect(fixture.nativeElement.querySelector('.retry-button')).not.toBeNull();
   });
 
-  it('offers the screener instead of Try again for a ticker the API does not know', () => {
-    // The same request would find nothing again, so a retry button would only mislead.
-    http.expectOne('/api/stocks/AAPL').flush({}, { status: 404, statusText: 'Not Found' });
-    fixture.detectChanges();
+  it('offers the screener instead of Try again for a ticker the catalogue lacks', () => {
+    // N153: the list decides, and no section file is asked for. On the static site a missing
+    // file would come back as the app's own page with status 200 and break the sections.
+    openTicker('ZZZZ');
+    loadCatalogue();
 
     const page: HTMLElement = fixture.nativeElement;
     expect(page.textContent).toContain('Company not found');
-    expect(page.textContent).toContain('No company with the ticker "AAPL" is covered.');
+    expect(page.textContent).toContain('No company with the ticker "ZZZZ" is covered.');
     expect(page.querySelector('.retry-button')).toBeNull();
     expect(page.querySelector('a.home-link')?.getAttribute('href')).toBe('/screener');
+    http.expectNone(pricesFile('ZZZZ'));
+    http.expectNone(financialsFile('ZZZZ'));
+    http.expectNone(ratiosFile('ZZZZ'));
   });
 
-  it('loads another company after a previous ticker returned 404', () => {
-    const missingRequest = http.expectOne('/api/stocks/AAPL');
-    missingRequest.flush({}, { status: 404, statusText: 'Not Found' });
-    fixture.detectChanges();
+  it('loads another company after a missing ticker, from the same list download', () => {
+    openTicker('ZZZZ');
+    loadCatalogue();
     expect(fixture.nativeElement.textContent).toContain('Company not found');
 
-    routeParams.next(convertToParamMap({ ticker: 'MSFT' }));
-    expect(fixture.componentInstance.stock()).toBeNull();
-    expect(fixture.componentInstance.stockLoadState().status).toBe('loading');
+    openTicker('MSFT');
 
-    http.expectOne('/api/stocks/MSFT').flush({
-      ticker: 'MSFT',
-      name: 'Microsoft Corporation',
-      exchange: 'NASDAQ',
-    });
-    fixture.detectChanges();
-
+    http.expectNone(LIST);
     expect(fixture.nativeElement.querySelector('h1').textContent).toBe('Microsoft Corporation');
     expect(fixture.nativeElement.textContent).not.toContain('Company not found');
+    http.expectOne(pricesFile('MSFT'));
+  });
+
+  it('replaces an address in another case or with a dot by the catalogue ticker', () => {
+    // /stocks/aapl and /stocks/BRK.B keep working, but only the canonical address loads files.
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    openTicker('brk.b');
+    loadCatalogue();
+
+    expect(navigate).toHaveBeenCalledExactlyOnceWith(['/stocks', 'BRK-B'], { replaceUrl: true });
+    http.expectNone(pricesFile('brk.b'));
+    http.expectNone(pricesFile('BRK-B'));
+
+    openTicker('BRK-B');
+
+    expect(fixture.nativeElement.querySelector('h1').textContent).toBe('Berkshire Hathaway Inc.');
+    http.expectOne(pricesFile('BRK-B'));
+    http.expectOne(financialsFile('BRK-B'));
+    http.expectOne(ratiosFile('BRK-B'));
   });
 
   it('shows the full company name above ticker, readable exchange and sector', () => {
-    http.expectOne('/api/stocks/AAPL').flush({
-      ticker: 'AAPL',
-      name: 'Apple Inc.',
-      exchange: 'NMS',
-      sector: 'Technology',
-    });
-    fixture.detectChanges();
+    loadCatalogue();
 
     const header = fixture.nativeElement.querySelector('.company-header');
     // Visual spacing comes from the CSS gap between elements.
@@ -111,205 +149,149 @@ describe('Stock details', () => {
   });
 
   it('names the browser tab after the company once it has loaded', () => {
-    http.expectOne('/api/stocks/AAPL').flush({
-      ticker: 'AAPL',
-      name: 'Apple Inc.',
-      exchange: 'NMS',
-    });
+    loadCatalogue();
 
     expect(TestBed.inject(Title).getTitle()).toBe('Apple Inc. (AAPL) · BeyondCandles');
   });
 
-  it('cancels the old request when the selected ticker changes', () => {
-    const oldRequest = http.expectOne('/api/stocks/AAPL');
-    const oldPrices = http.expectOne('/api/stocks/AAPL/prices');
-    const oldFinancials = http.expectOne('/api/stocks/AAPL/financials/annual');
+  it('names the source of the prices below the chart, with a link to its terms (M64)', () => {
+    loadCatalogue();
 
-    routeParams.next(convertToParamMap({ ticker: 'MSFT' }));
-
-    expect(oldRequest.cancelled).toBe(true);
-    expect(oldPrices.cancelled).toBe(true);
-    expect(oldFinancials.cancelled).toBe(true);
-    http.expectOne('/api/stocks/MSFT').flush({
-      ticker: 'MSFT',
-      name: 'Microsoft Corporation',
-      exchange: 'NASDAQ',
-    });
-    expect(fixture.componentInstance.stock()?.ticker).toBe('MSFT');
+    const source: HTMLElement = fixture.nativeElement.querySelector('.price-source');
+    expect(source.textContent).toContain("Prices: Yahoo Finance via Benjaminpo's Kaggle dataset.");
+    expect(source.querySelector('a')?.getAttribute('href')).toBe(
+      'https://github.com/JSJS7/BeyondCandles#data-rights',
+    );
   });
 
-  it('cancels pending requests and stops observing the route after destruction', () => {
-    const pendingRequest = http.expectOne('/api/stocks/AAPL');
+  it('cancels the old section files when the selected ticker changes', () => {
+    loadCatalogue();
+    const oldPrices = http.expectOne(pricesFile('AAPL'));
+    const oldFinancials = http.expectOne(financialsFile('AAPL'));
+
+    openTicker('MSFT');
+
+    expect(oldPrices.cancelled).toBe(true);
+    expect(oldFinancials.cancelled).toBe(true);
+    expect(fixture.nativeElement.querySelector('h1').textContent).toBe('Microsoft Corporation');
+  });
+
+  it('stops observing the route and loads no section after destruction', () => {
+    // The list download itself may finish: the search bar and the next page use it.
+    const pendingList = http.expectOne(LIST);
 
     fixture.destroy();
     routeParams.next(convertToParamMap({ ticker: 'MSFT' }));
+    pendingList.flush(CATALOGUE);
 
-    expect(pendingRequest.cancelled).toBe(true);
-    http.expectNone('/api/stocks/MSFT');
+    http.expectNone(LIST);
+    http.expectNone(pricesFile('AAPL'));
+    http.expectNone(pricesFile('MSFT'));
   });
 
   it('keeps financials usable when price history fails', () => {
-    http.expectOne('/api/stocks/AAPL').flush({
-      ticker: 'AAPL',
-      name: 'Apple',
-      exchange: 'NASDAQ',
-    });
-    http.expectOne('/api/stocks/AAPL/prices').flush(
-      {},
-      {
-        status: 503,
-        statusText: 'Unavailable',
-      },
-    );
-    http.expectOne('/api/stocks/AAPL/financials/annual').flush([]);
+    loadCatalogue();
+    http.expectOne(pricesFile('AAPL')).flush({}, UNAVAILABLE);
+    http.expectOne(financialsFile('AAPL')).flush([]);
     fixture.detectChanges();
 
     expect(fixture.nativeElement.textContent).toContain('Failed to load price history.');
-    expect(fixture.nativeElement.textContent).toContain('No annual financials are available');
     expect(fixture.componentInstance.financialsLoadState().status).toBe('ready');
   });
 
-  it('retries the same company after an outage without reloading successful sections', () => {
-    http.expectOne('/api/stocks/AAPL').flush(
-      {},
-      {
-        status: 503,
-        statusText: 'Service Unavailable',
-      },
-    );
-    http.expectOne('/api/stocks/AAPL/prices').flush([]);
-    http.expectOne('/api/stocks/AAPL/financials/annual').flush([]);
+  it('retries the list after an outage and then loads each section once', () => {
+    http.expectOne(LIST).flush({}, UNAVAILABLE);
     fixture.detectChanges();
 
     fixture.nativeElement.querySelector('.retry-button').click();
-    http.expectOne('/api/stocks/AAPL').flush({
-      ticker: 'AAPL',
-      name: 'Apple Inc.',
-      exchange: 'NMS',
-    });
-    fixture.detectChanges();
+    loadCatalogue();
 
     expect(fixture.nativeElement.querySelector('h1').textContent).toBe('Apple Inc.');
-    expect(fixture.nativeElement.textContent).not.toContain('Unable to load stock');
-    http.expectNone('/api/stocks/AAPL/prices');
-    http.expectNone('/api/stocks/AAPL/financials/annual');
+    http.expectOne(pricesFile('AAPL'));
+    http.expectOne(financialsFile('AAPL'));
+    http.expectOne(ratiosFile('AAPL'));
   });
 
   it('retries only failed price history and ignores repeated clicks while loading', () => {
-    http.expectOne('/api/stocks/AAPL').flush({
-      ticker: 'AAPL',
-      name: 'Apple',
-      exchange: 'NMS',
-    });
-    http.expectOne('/api/stocks/AAPL/prices').flush(
-      {},
-      {
-        status: 503,
-        statusText: 'Service Unavailable',
-      },
-    );
-    http.expectOne('/api/stocks/AAPL/financials/annual').flush([]);
+    loadCatalogue();
+    http.expectOne(pricesFile('AAPL')).flush({}, UNAVAILABLE);
+    http.expectOne(financialsFile('AAPL')).flush([]);
     fixture.detectChanges();
 
-    fixture.nativeElement.querySelector('[aria-labelledby="price-heading"] .retry-button').click();
-    fixture.componentInstance.retryPrices();
-    const request = http.expectOne('/api/stocks/AAPL/prices');
+    const retry = () =>
+      fixture.nativeElement
+        .querySelector('[aria-labelledby="price-heading"] .retry-button')
+        .click();
+    retry();
+    retry();
+    const request = http.expectOne(pricesFile('AAPL'));
     expect(fixture.componentInstance.pricesLoadState().status).toBe('loading');
-    expect(fixture.componentInstance.financialsLoadState().status).toBe('ready');
-    http.expectNone('/api/stocks/AAPL');
-    http.expectNone('/api/stocks/AAPL/financials/annual');
+    http.expectNone(LIST);
+    http.expectNone(financialsFile('AAPL'));
 
     request.flush([]);
     fixture.detectChanges();
     expect(fixture.componentInstance.pricesLoadState().status).toBe('ready');
-    expect(fixture.nativeElement.querySelector('.retry-button')).toBeNull();
   });
 
   it('keeps retrying financials after repeated failures without reloading prices', () => {
-    http.expectOne('/api/stocks/AAPL').flush({
-      ticker: 'AAPL',
-      name: 'Apple',
-      exchange: 'NMS',
-    });
-    http.expectOne('/api/stocks/AAPL/prices').flush([]);
-    const financialsUrl = '/api/stocks/AAPL/financials/annual';
-    http.expectOne(financialsUrl).flush({}, { status: 503, statusText: 'Service Unavailable' });
+    loadCatalogue();
+    http.expectOne(pricesFile('AAPL')).flush([]);
+    http.expectOne(financialsFile('AAPL')).flush({}, UNAVAILABLE);
     fixture.detectChanges();
 
-    const retrySelector = '[aria-labelledby="financial-heading"] .retry-button';
-    fixture.nativeElement.querySelector(retrySelector).click();
-    http.expectOne(financialsUrl).flush({}, { status: 503, statusText: 'Service Unavailable' });
+    const retry = () =>
+      fixture.nativeElement
+        .querySelector('[aria-labelledby="financial-heading"] .retry-button')
+        .click();
+    retry();
+    http.expectOne(financialsFile('AAPL')).flush({}, UNAVAILABLE);
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector(retrySelector)).not.toBeNull();
+    retry();
+    http.expectOne(financialsFile('AAPL')).flush([]);
+    fixture.detectChanges();
 
-    fixture.nativeElement.querySelector(retrySelector).click();
-    http.expectOne(financialsUrl).flush([]);
-    fixture.detectChanges();
     expect(fixture.componentInstance.financialsLoadState().status).toBe('ready');
-    http.expectNone('/api/stocks/AAPL/prices');
+    http.expectNone(pricesFile('AAPL'));
   });
 
-  it('cancels a retry when the selected company changes and retries the new ticker', () => {
-    http.expectOne('/api/stocks/AAPL').flush(
-      {},
-      {
-        status: 503,
-        statusText: 'Service Unavailable',
-      },
-    );
-    fixture.componentInstance.retryStock();
-    const oldRetry = http.expectOne('/api/stocks/AAPL');
+  it('cancels a retry when the selected company changes and loads the new ticker', () => {
+    loadCatalogue();
+    http.expectOne(pricesFile('AAPL')).flush({}, UNAVAILABLE);
+    fixture.detectChanges();
+    fixture.nativeElement.querySelector('[aria-labelledby="price-heading"] .retry-button').click();
+    const oldRetry = http.expectOne(pricesFile('AAPL'));
 
-    routeParams.next(convertToParamMap({ ticker: 'MSFT' }));
+    openTicker('MSFT');
+
     expect(oldRetry.cancelled).toBe(true);
-    http.expectOne('/api/stocks/MSFT').flush(
-      {},
-      {
-        status: 503,
-        statusText: 'Service Unavailable',
-      },
-    );
-    fixture.componentInstance.retryStock();
-    http.expectOne('/api/stocks/MSFT').flush({
-      ticker: 'MSFT',
-      name: 'Microsoft Corporation',
-      exchange: 'NMS',
-    });
-    http.expectNone('/api/stocks/AAPL');
-    expect(fixture.componentInstance.stock()?.ticker).toBe('MSFT');
+    http.expectOne(pricesFile('MSFT'));
   });
 
   it('keeps price history usable when financials fail', () => {
-    http.expectOne('/api/stocks/AAPL').flush({
-      ticker: 'AAPL',
-      name: 'Apple',
-      exchange: 'NASDAQ',
-    });
-    http.expectOne('/api/stocks/AAPL/prices').flush([]);
-    http.expectOne('/api/stocks/AAPL/financials/annual').flush(
-      {},
-      {
-        status: 503,
-        statusText: 'Unavailable',
-      },
-    );
+    loadCatalogue();
+    http.expectOne(pricesFile('AAPL')).flush([]);
+    http.expectOne(financialsFile('AAPL')).flush({}, UNAVAILABLE);
     fixture.detectChanges();
 
-    expect(fixture.componentInstance.pricesLoadState().status).toBe('ready');
     expect(fixture.nativeElement.textContent).toContain('Failed to load annual financials.');
+    expect(fixture.componentInstance.pricesLoadState().status).toBe('ready');
   });
 
   it('shows loaded annual financials in the financial table', () => {
-    // Values travel from the HTTP response into the table component unchanged.
-    http.expectOne('/api/stocks/AAPL').flush({
-      ticker: 'AAPL',
-      name: 'Apple',
-      exchange: 'NASDAQ',
-      financial_history_note: 'Earlier periods follow a verified accounting predecessor.',
-    });
-    http.expectOne('/api/stocks/AAPL/prices').flush([]);
+    // Values travel from the file into the table component unchanged.
+    loadCatalogue([
+      {
+        ticker: 'AAPL',
+        name: 'Apple',
+        exchange: 'NASDAQ',
+        sector: 'Technology',
+        financial_history_note: 'Earlier periods follow a verified accounting predecessor.',
+      },
+    ]);
+    http.expectOne(pricesFile('AAPL')).flush([]);
     const missing = { status: 'not_available', value: null, variants: [] };
-    http.expectOne('/api/stocks/AAPL/financials/annual').flush([
+    http.expectOne(financialsFile('AAPL')).flush([
       {
         fiscal_year: 2024,
         period_start: '2023-10-01',
@@ -334,39 +316,29 @@ describe('Stock details', () => {
   });
 
   it('keeps the other sections usable when ratios fail and retries only the ratios', () => {
-    http.expectOne('/api/stocks/AAPL').flush({
-      ticker: 'AAPL',
-      name: 'Apple',
-      exchange: 'NASDAQ',
-    });
-    http.expectOne('/api/stocks/AAPL/prices').flush([]);
-    http.expectOne('/api/stocks/AAPL/financials/annual').flush([]);
-    http
-      .expectOne('/api/stocks/AAPL/ratios/annual')
-      .flush({}, { status: 503, statusText: 'Unavailable' });
+    loadCatalogue();
+    http.expectOne(pricesFile('AAPL')).flush([]);
+    http.expectOne(financialsFile('AAPL')).flush([]);
+    http.expectOne(ratiosFile('AAPL')).flush({}, UNAVAILABLE);
     fixture.detectChanges();
 
     expect(fixture.nativeElement.textContent).toContain('Failed to load annual ratios.');
     expect(fixture.componentInstance.financialsLoadState().status).toBe('ready');
 
     fixture.nativeElement.querySelector('[aria-labelledby="ratios-heading"] .retry-button').click();
-    http.expectOne('/api/stocks/AAPL/ratios/annual').flush([]);
-    http.expectNone('/api/stocks/AAPL/financials/annual');
+    http.expectOne(ratiosFile('AAPL')).flush([]);
+    http.expectNone(financialsFile('AAPL'));
     fixture.detectChanges();
 
     expect(fixture.nativeElement.textContent).toContain('No annual ratios are available');
   });
 
   it('shows loaded ratios in the ratio table', () => {
-    // Values travel from the HTTP response into the table component unchanged.
-    http.expectOne('/api/stocks/AAPL').flush({
-      ticker: 'AAPL',
-      name: 'Apple',
-      exchange: 'NASDAQ',
-    });
-    http.expectOne('/api/stocks/AAPL/prices').flush([]);
-    http.expectOne('/api/stocks/AAPL/financials/annual').flush([]);
-    http.expectOne('/api/stocks/AAPL/ratios/annual').flush([
+    // Values travel from the file into the table component unchanged.
+    loadCatalogue();
+    http.expectOne(pricesFile('AAPL')).flush([]);
+    http.expectOne(financialsFile('AAPL')).flush([]);
+    http.expectOne(ratiosFile('AAPL')).flush([
       {
         ...period({ period_start: '2023-10-01', period_end: '2024-09-28' }, { pe: '37.46' }),
         fiscal_year: 2024,

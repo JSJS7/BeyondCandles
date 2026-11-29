@@ -60,6 +60,12 @@
       } @else {
         <app-price-chart [prices]="prices()" />
       }
+      <p class="price-source">
+        Prices: Yahoo Finance via Benjaminpo's Kaggle dataset.
+        <a [href]="dataRightsUrl" target="_blank" rel="noopener noreferrer"
+          >Sources and terms<span class="visually-hidden"> (opens in a new tab)</span></a
+        >
+      </p>
     </section>
 
     <section class="panel" aria-labelledby="financial-heading">

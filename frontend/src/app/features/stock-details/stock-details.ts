@@ -1,8 +1,7 @@
-import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Title } from '@angular/platform-browser';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
   catchError,
   distinctUntilChanged,
@@ -11,6 +10,7 @@ import {
   map,
   merge,
   Observable,
+  of,
   startWith,
   Subject,
   switchMap,
@@ -26,6 +26,7 @@ import {
   LAST_PRICE_DATE,
 } from '../../shared/data-window';
 import { formatDate } from '../../shared/date-format';
+import { DATA_RIGHTS_URL } from '../../shared/links';
 import { exchangeName } from '../../shared/exchange-name';
 import { StockService } from '../../services/stock.service';
 import { pageTitle } from '../../shared/page-title';
@@ -43,6 +44,7 @@ import { PRICE_SERIES_DESCRIPTION } from './price-chart-data';
 })
 export class StockDetails implements OnInit {
   private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
   private readonly stockService = inject(StockService);
   private readonly destroyRef = inject(DestroyRef);
   private readonly title = inject(Title);
@@ -52,6 +54,7 @@ export class StockDetails implements OnInit {
   private readonly ratiosRetry = new Subject<void>();
 
   readonly priceSeriesDescription = PRICE_SERIES_DESCRIPTION;
+  readonly dataRightsUrl = DATA_RIGHTS_URL;
   readonly priceRangeText = `${formatDate(FIRST_PRICE_DATE)} to ${formatDate(LAST_PRICE_DATE)}`;
   readonly periodYearsText = `${FIRST_PERIOD_YEAR}–${LAST_PERIOD_YEAR}`;
   readonly ticker = signal('Unknown');
@@ -64,7 +67,7 @@ export class StockDetails implements OnInit {
   readonly pricesLoadState = signal<LoadState>({ status: 'idle' });
   readonly financialsLoadState = signal<LoadState>({ status: 'idle' });
   readonly ratiosLoadState = signal<LoadState>({ status: 'idle' });
-  // The API knows no such ticker: trying again cannot help, unlike after a failed request.
+  // The catalogue has no such ticker: trying again cannot help, unlike after a failed download.
   readonly stockNotFound = signal(false);
 
   ngOnInit(): void {
@@ -80,24 +83,12 @@ export class StockDetails implements OnInit {
           this.annualRatios.set([]);
         }),
         switchMap((ticker) =>
-          merge(
-            // Load each section once, then accept retries without overlapping requests.
-            this.stockRetry.pipe(
-              startWith(undefined),
-              exhaustMap(() => this.loadStock(ticker)),
-            ),
-            this.pricesRetry.pipe(
-              startWith(undefined),
-              exhaustMap(() => this.loadPrices(ticker)),
-            ),
-            this.financialsRetry.pipe(
-              startWith(undefined),
-              exhaustMap(() => this.loadFinancials(ticker)),
-            ),
-            this.ratiosRetry.pipe(
-              startWith(undefined),
-              exhaustMap(() => this.loadRatios(ticker)),
-            ),
+          // The company comes first: only a company of the catalogue, under its own ticker,
+          // loads its sections (N153). Each load accepts retries without overlapping requests.
+          this.stockRetry.pipe(
+            startWith(undefined),
+            exhaustMap(() => this.loadStock(ticker)),
+            switchMap((stock) => this.loadSections(stock.ticker)),
           ),
         ),
         takeUntilDestroyed(this.destroyRef),
@@ -121,28 +112,57 @@ export class StockDetails implements OnInit {
     this.ratiosRetry.next();
   }
 
+  /**
+   * The company of the address, emitted only when the address already holds its ticker. An
+   * address in another form (`aapl`, `BRK.B`) is replaced by the catalogue's own, which
+   * starts this page again under that ticker.
+   */
   private loadStock(ticker: string): Observable<Stock> {
     this.stockLoadState.set({ status: 'loading' });
     this.stockNotFound.set(false);
-    return this.stockService.getStock(ticker).pipe(
-      tap((stock) => {
+    return this.stockService.findStock(ticker).pipe(
+      switchMap((stock) => {
+        if (stock === null) {
+          this.stockNotFound.set(true);
+          this.stockLoadState.set({
+            status: 'error',
+            message:
+              `No company with the ticker "${ticker}" is covered. ` +
+              'The site covers 200 large US companies chosen from the S&P 500 at the end of 2024.',
+          });
+          return EMPTY;
+        }
+        if (stock.ticker !== ticker) {
+          void this.router.navigate(['/stocks', stock.ticker], { replaceUrl: true });
+          return EMPTY;
+        }
         this.stock.set(stock);
         this.stockLoadState.set({ status: 'ready' });
         // The route gave the tab the ticker; the name is what the page heading shows.
         this.title.setTitle(pageTitle(`${stock.name} (${stock.ticker})`));
+        return of(stock);
       }),
-      catchError((error: unknown) => {
-        const notFound = error instanceof HttpErrorResponse && error.status === 404;
-        let message = 'Failed to load stock details.';
-        if (notFound) {
-          message =
-            `No company with the ticker "${ticker}" is covered. ` +
-            'The site covers 200 large US companies chosen from the S&P 500 at the end of 2024.';
-        }
-        this.stockNotFound.set(notFound);
-        this.stockLoadState.set({ status: 'error', message });
+      catchError(() => {
+        this.stockLoadState.set({ status: 'error', message: 'Failed to load stock details.' });
         return EMPTY;
       }),
+    );
+  }
+
+  private loadSections(ticker: string): Observable<unknown> {
+    return merge(
+      this.pricesRetry.pipe(
+        startWith(undefined),
+        exhaustMap(() => this.loadPrices(ticker)),
+      ),
+      this.financialsRetry.pipe(
+        startWith(undefined),
+        exhaustMap(() => this.loadFinancials(ticker)),
+      ),
+      this.ratiosRetry.pipe(
+        startWith(undefined),
+        exhaustMap(() => this.loadRatios(ticker)),
+      ),
     );
   }
 

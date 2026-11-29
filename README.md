@@ -61,17 +61,20 @@ PowerShell; on macOS and Linux use `.venv/bin/python` and `npm`.
 
 4. Install the frontend, from `frontend`: `npm.cmd ci`.
 5. Load the data (next section).
-6. Run the API (from `backend`) and the app (from `frontend`) in separate terminals:
+6. Export the data files the app reads, from `backend` (about a quarter of an hour; again after
+   any change of data or code), then start the app from `frontend`:
 
    ```powershell
-   .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
+   .\.venv\Scripts\python.exe -m app.data_pipeline export-static
    ```
 
    ```powershell
    npm.cmd start
    ```
 
-   App: <http://localhost:4200> | API docs: <http://127.0.0.1:8000/docs>.
+   App: <http://localhost:4200>. The app reads only these files, as the public site does. The API
+   that writes them can also run on its own: `.\.venv\Scripts\python.exe -m uvicorn app.main:app
+   --reload`, docs at <http://127.0.0.1:8000/docs>.
 
 ## Rebuild the data
 

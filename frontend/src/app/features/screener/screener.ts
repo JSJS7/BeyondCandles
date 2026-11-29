@@ -12,10 +12,11 @@ import {
   Subject,
   switchMap,
   tap,
+  throwError,
 } from 'rxjs';
 import { LoadState } from '../../models/load-state';
 import { ScreenerResponse } from '../../models/screener';
-import { ScreenerService } from '../../services/screener.service';
+import { ScreenerService, sessionOnOrBefore } from '../../services/screener.service';
 import { formatDate } from '../../shared/date-format';
 import { EARLIEST_VALUATION_DATE, LATEST_VALUATION_DATE } from '../../shared/data-window';
 import { METHODOLOGY_URL } from '../../shared/links';
@@ -205,10 +206,9 @@ export class Screener implements OnInit {
   readonly loadingText = computed(() => `Loading ratios for ${formatDate(this.date())}`);
   readonly noSearchMatchText = computed(() => `No company matches "${this.state().search}".`);
 
-  readonly valuationDateLabel = computed(() => {
-    const result = this.result();
-    return result ? formatDate(result.valuation_date) : '';
-  });
+  // The chosen day, which the table is valued at; a day without trading shows the session
+  // before it, named by earlierSessionLabel (DEC-53).
+  readonly valuationDateLabel = computed(() => (this.result() ? formatDate(this.date()) : ''));
 
   /** The session behind the prices, when the chosen day itself had no trading. */
   readonly earlierSessionLabel = computed(() => {
@@ -224,7 +224,7 @@ export class Screener implements OnInit {
         latestSession = session;
       }
     }
-    if (latestSession === null || latestSession === result.valuation_date) {
+    if (latestSession === null || latestSession === this.date()) {
       return null;
     }
     return formatDate(latestSession);
@@ -396,14 +396,14 @@ export class Screener implements OnInit {
       return;
     }
 
-    const csv = screenerCsv(this.visibleRows(), result.valuation_date);
+    const csv = screenerCsv(this.visibleRows(), this.date());
     // The byte order mark tells spreadsheet programs that the file is UTF-8.
     const byteOrderMark = String.fromCharCode(0xfeff);
     const file = new Blob([byteOrderMark, csv], { type: 'text/csv;charset=utf-8' });
     const address = URL.createObjectURL(file);
     const link = document.createElement('a');
     link.href = address;
-    link.download = `screener-${result.valuation_date}.csv`;
+    link.download = `screener-${this.date()}.csv`;
     link.click();
     URL.revokeObjectURL(address);
   }
@@ -456,9 +456,18 @@ export class Screener implements OnInit {
     });
   }
 
+  /** The screener of the chosen day: its own file, or the file of the session before it. */
   private load(date: string): Observable<ScreenerResponse> {
     this.loadState.set({ status: 'loading' });
-    return this.screenerService.getScreener(date).pipe(
+    return this.screenerService.getSessions().pipe(
+      switchMap((sessions) => {
+        // The address holds only days of the window, which starts on a session.
+        const session = sessionOnOrBefore(sessions, date);
+        if (session === null) {
+          return throwError(() => new Error(`No session on or before ${date}`));
+        }
+        return this.screenerService.getScreener(session);
+      }),
       tap((result) => {
         this.result.set(result);
         this.loadState.set({ status: 'ready' });

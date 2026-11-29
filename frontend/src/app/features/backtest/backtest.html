@@ -110,11 +110,7 @@
 
   @switch (summaryLoadState().status) {
     @case ('loading') {
-      <app-state-message
-        kind="loading"
-        text="Computing the backtest, which takes a few seconds the first time"
-        [framed]="true"
-      />
+      <app-state-message kind="loading" text="Loading the backtest" [framed]="true" />
     }
     @case ('error') {
       <app-state-message

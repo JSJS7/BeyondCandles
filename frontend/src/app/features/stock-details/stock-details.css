@@ -61,3 +61,10 @@
 .home-link:hover {
   background: var(--bc-subtle);
 }
+
+/* The source of the chart's prices (M64), below the chart. */
+.price-source {
+  margin: var(--bc-space-s) 0 0;
+  color: var(--bc-muted);
+  font-size: var(--bc-text-small);
+}

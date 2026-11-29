@@ -7,7 +7,8 @@ import { RatioKey } from '../../models/screener';
 import { Backtest } from './backtest';
 import { backtestResponse, ratioBacktest } from './backtest-test-data';
 
-const API = '/api/backtest';
+const SUMMARY_FILE = '/data/backtest.json';
+const RATIO_FILE = '/data/backtest/';
 const SUMMARY = backtestResponse([ratioBacktest('pe'), ratioBacktest('roa')]);
 
 function detail(ratio: RatioKey) {
@@ -36,8 +37,8 @@ describe('Backtest page', () => {
 
   async function open(url: string, ratio: RatioKey): Promise<HTMLElement> {
     harness = await RouterTestingHarness.create(url);
-    http.expectOne(API).flush(SUMMARY);
-    http.expectOne(`${API}/${ratio}`).flush(detail(ratio));
+    http.expectOne(SUMMARY_FILE).flush(SUMMARY);
+    http.expectOne(`${RATIO_FILE}${ratio}.json`).flush(detail(ratio));
     harness.detectChanges();
     return harness.routeNativeElement as HTMLElement;
   }
@@ -127,7 +128,7 @@ describe('Backtest page', () => {
       ratioSelect.dispatchEvent(new Event('change'));
     }
     await harness.fixture.whenStable();
-    http.expectOne(`${API}/roa`).flush(detail('roa'));
+    http.expectOne(`${RATIO_FILE}roa.json`).flush(detail('roa'));
     harness.detectChanges();
 
     expect(TestBed.inject(Router).url).toBe('/backtest?year=2018&ratio=roa');
@@ -216,10 +217,10 @@ describe('Backtest page', () => {
     // With 171 companies the first quintile holds 35 and the last 34: the table's last row
     // must keep the last quintile's three columns, empty.
     harness = await RouterTestingHarness.create('/backtest');
-    http.expectOne(API).flush(SUMMARY);
+    http.expectOne(SUMMARY_FILE).flush(SUMMARY);
     const answer = detail('pe');
     answer.ratios[0].periods[0].quintiles[4].members?.pop();
-    http.expectOne(`${API}/pe`).flush(answer);
+    http.expectOne(`${RATIO_FILE}pe.json`).flush(answer);
     harness.detectChanges();
     const page = harness.routeNativeElement as HTMLElement;
 
@@ -236,21 +237,21 @@ describe('Backtest page', () => {
     await TestBed.inject(Router).navigateByUrl('/backtest?ratio=roa');
     harness.detectChanges();
 
-    http.expectNone(API);
-    http.expectOne(`${API}/roa`).flush(detail('roa'));
+    http.expectNone(SUMMARY_FILE);
+    http.expectOne(`${RATIO_FILE}roa.json`).flush(detail('roa'));
   });
 
   it('offers Try again after a failed summary and loads it on request', async () => {
     harness = await RouterTestingHarness.create('/backtest');
-    http.expectOne(API).flush('down', { status: 503, statusText: 'Unavailable' });
-    http.expectOne(`${API}/pe`).flush(detail('pe'));
+    http.expectOne(SUMMARY_FILE).flush('down', { status: 503, statusText: 'Unavailable' });
+    http.expectOne(`${RATIO_FILE}pe.json`).flush(detail('pe'));
     harness.detectChanges();
     const page = harness.routeNativeElement as HTMLElement;
 
     const retry = page.querySelector<HTMLButtonElement>('.retry-button');
     expect(retry).not.toBeNull();
     retry?.click();
-    http.expectOne(API).flush(SUMMARY);
+    http.expectOne(SUMMARY_FILE).flush(SUMMARY);
     harness.detectChanges();
 
     expect(page.querySelector('.summary-table')).not.toBeNull();
@@ -277,7 +278,7 @@ describe('Backtest page', () => {
 
     roaLink?.click();
     await harness.fixture.whenStable();
-    http.expectOne(`${API}/roa`).flush(detail('roa'));
+    http.expectOne(`${RATIO_FILE}roa.json`).flush(detail('roa'));
     harness.detectChanges();
 
     expect(scrolled).toHaveBeenCalledTimes(1);
@@ -286,18 +287,20 @@ describe('Backtest page', () => {
   });
 
   it('loads the summary and the companies with one Try again when both failed', async () => {
-    // Regression test (review 19.11.2026): with the API down both requests fail, but only the
+    // Regression test (review 19.11.2026): with the files unreachable both requests fail, but only the
     // summary's error shows; one Try again left the companies' error behind, so a second was
     // needed.
     harness = await RouterTestingHarness.create('/backtest');
-    http.expectOne(API).flush('down', { status: 503, statusText: 'Unavailable' });
-    http.expectOne(`${API}/pe`).flush('down', { status: 503, statusText: 'Unavailable' });
+    http.expectOne(SUMMARY_FILE).flush('down', { status: 503, statusText: 'Unavailable' });
+    http
+      .expectOne(`${RATIO_FILE}pe.json`)
+      .flush('down', { status: 503, statusText: 'Unavailable' });
     harness.detectChanges();
     const page = harness.routeNativeElement as HTMLElement;
 
     page.querySelector<HTMLButtonElement>('.retry-button')?.click();
-    http.expectOne(API).flush(SUMMARY);
-    http.expectOne(`${API}/pe`).flush(detail('pe'));
+    http.expectOne(SUMMARY_FILE).flush(SUMMARY);
+    http.expectOne(`${RATIO_FILE}pe.json`).flush(detail('pe'));
     harness.detectChanges();
 
     expect(page.querySelector('.retry-button')).toBeNull();

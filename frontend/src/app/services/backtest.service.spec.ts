@@ -3,9 +3,10 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import { BacktestService } from './backtest.service';
 
-const API = '/api/backtest';
+const SUMMARY = '/data/backtest.json';
+const RATIO = '/data/backtest/';
 
-describe('Backtest requests', () => {
+describe('Backtest files', () => {
   let backtest: BacktestService;
   let http: HttpTestingController;
 
@@ -24,31 +25,31 @@ describe('Backtest requests', () => {
   it('asks for the summary once and answers a second visit from memory', () => {
     const answers: unknown[] = [];
     backtest.getSummary().subscribe((answer) => answers.push(answer));
-    http.expectOne(API).flush({ ratios: [] });
+    http.expectOne(SUMMARY).flush({ ratios: [] });
 
     backtest.getSummary().subscribe((answer) => answers.push(answer));
 
-    http.expectNone(API);
+    http.expectNone(SUMMARY);
     expect(answers).toEqual([{ ratios: [] }, { ratios: [] }]);
   });
 
   it('remembers each ratio on its own', () => {
     backtest.getRatio('pe').subscribe();
-    http.expectOne(`${API}/pe`).flush({ ratios: [] });
+    http.expectOne(`${RATIO}pe.json`).flush({ ratios: [] });
 
     backtest.getRatio('pe').subscribe();
     backtest.getRatio('roa').subscribe();
 
-    http.expectNone(`${API}/pe`);
-    http.expectOne(`${API}/roa`).flush({ ratios: [] });
+    http.expectNone(`${RATIO}pe.json`);
+    http.expectOne(`${RATIO}roa.json`).flush({ ratios: [] });
   });
 
   it('asks again after a failed request, so Try again can still work', () => {
     backtest.getSummary().subscribe({ error: () => undefined });
-    http.expectOne(API).flush('down', { status: 503, statusText: 'Unavailable' });
+    http.expectOne(SUMMARY).flush('down', { status: 503, statusText: 'Unavailable' });
 
     backtest.getSummary().subscribe();
 
-    http.expectOne(API).flush({ ratios: [] });
+    http.expectOne(SUMMARY).flush({ ratios: [] });
   });
 });

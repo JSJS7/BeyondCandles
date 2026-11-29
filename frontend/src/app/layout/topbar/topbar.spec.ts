@@ -5,7 +5,7 @@ import { provideRouter, Router } from '@angular/router';
 import { Topbar } from './topbar';
 
 describe('Topbar', () => {
-  const catalogueUrl = '/api/stocks';
+  const catalogueUrl = '/data/stocks.json';
   const catalogue = [
     { ticker: 'AAPL', name: 'Apple Inc.', exchange: 'NMS', sector: 'Technology' },
     ...Array.from({ length: 12 }, (_, index) => ({
@@ -157,10 +157,12 @@ describe('Topbar', () => {
     expect(fixture.nativeElement.querySelector('.search-result')).toBeNull();
   });
 
-  it('cancels an unfinished catalogue request when the component is destroyed', () => {
+  it('lets the shared catalogue download finish when the search bar is destroyed', () => {
+    // The company page uses the same list, so a download already under way is not wasted.
     const request = http.expectOne(catalogueUrl);
     fixture.destroy();
-    expect(request.cancelled).toBe(true);
+    expect(request.cancelled).toBe(false);
+    request.flush(catalogue);
   });
 
   it('dismisses suggestions with Escape and reopens them without losing the query or reloading', () => {

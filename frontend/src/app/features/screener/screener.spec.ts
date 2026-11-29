@@ -1,13 +1,19 @@
 import { provideHttpClient } from '@angular/common/http';
-import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import {
+  HttpTestingController,
+  provideHttpClientTesting,
+  TestRequest,
+} from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { Ratios, ScreenerResponse, ScreenerRow } from '../../models/screener';
+import { sessionOnOrBefore } from '../../services/screener.service';
 import { Screener } from './screener';
 import { SCREENER_CELL_LABELS } from './screener-columns';
 
-const API = '/api/screener';
+// The sessions the tests choose; 1 Jan 2021 was a holiday, so it shows 31 Dec 2020.
+const SESSIONS = ['2020-03-31', '2020-12-31', '2021-03-31', '2022-03-31', '2025-12-31'];
 
 const NO_RATIOS: Ratios = {
   pe: null,
@@ -72,10 +78,19 @@ describe('Screener page', () => {
 
   afterEach(() => http.verify());
 
+  /** The file of a chosen day, after the list of sessions it is looked up in. */
+  function screenerFile(day: string): TestRequest {
+    for (const pending of http.match('/data/screener/dates.json')) {
+      pending.flush(SESSIONS);
+    }
+    const session = sessionOnOrBefore(SESSIONS, day) ?? day;
+    return http.expectOne(`/data/screener/${session}.json`);
+  }
+
   async function open(url = '/screener', response = THREE_COMPANIES): Promise<void> {
     harness = await RouterTestingHarness.create(url);
     const date = new URL(url, 'http://test').searchParams.get('date') ?? '2025-12-31';
-    http.expectOne(`${API}?date=${date}`).flush(response);
+    screenerFile(date).flush(response);
     harness.detectChanges();
   }
 
@@ -143,7 +158,7 @@ describe('Screener page', () => {
     harness.detectChanges();
 
     expect(page().textContent).toContain('Loading ratios for 31 Mar 2021...');
-    http.expectOne(`${API}?date=2021-03-31`).flush(THREE_COMPANIES);
+    screenerFile('2021-03-31').flush(THREE_COMPANIES);
   });
 
   it('links the comparability note to the methodology', async () => {
@@ -494,7 +509,7 @@ describe('Screener page', () => {
       valuation_date: '2021-03-31',
       rows: [company('NEW', 'Energy', {})],
     };
-    http.expectOne(`${API}?date=2021-03-31`).flush(response);
+    screenerFile('2021-03-31').flush(response);
     harness.detectChanges();
 
     expect(shownTickers()).toEqual(['NEW']);
@@ -503,7 +518,7 @@ describe('Screener page', () => {
   it('ignores the response of an earlier date when a later one was chosen', async () => {
     await open();
     await changeControl('#valuation-date', '2021-03-31');
-    const firstRequest = http.expectOne(`${API}?date=2021-03-31`);
+    const firstRequest = screenerFile('2021-03-31');
 
     await changeControl('#valuation-date', '2022-03-31');
 
@@ -512,7 +527,7 @@ describe('Screener page', () => {
       valuation_date: '2022-03-31',
       rows: [company('LATER', 'Energy', {})],
     };
-    http.expectOne(`${API}?date=2022-03-31`).flush(response);
+    screenerFile('2022-03-31').flush(response);
     harness.detectChanges();
 
     expect(shownTickers()).toEqual(['LATER']);
@@ -523,7 +538,7 @@ describe('Screener page', () => {
 
     await changeControl('#valuation-date', '2010-01-01');
 
-    http.expectNone(`${API}?date=2010-01-01`);
+    http.expectNone('/data/screener/2010-01-01.json');
     expect(page().querySelector('[role="alert"]')?.textContent).toContain(
       'Choose a date from 31 Mar 2016 to 31 Dec 2025',
     );
@@ -554,9 +569,7 @@ describe('Screener page', () => {
 
     input.dispatchEvent(new Event('blur'));
     await settle();
-    http
-      .expectOne(`${API}?date=2020-03-31`)
-      .flush({ ...THREE_COMPANIES, valuation_date: '2020-03-31' });
+    screenerFile('2020-03-31').flush({ ...THREE_COMPANIES, valuation_date: '2020-03-31' });
     harness.detectChanges();
     expect(page().textContent).toContain('valued at 31 Mar 2020');
 
@@ -565,7 +578,7 @@ describe('Screener page', () => {
     http.expectNone(() => true);
     typeKey('Enter');
     await settle();
-    http.expectOne(`${API}?date=2021-03-31`).flush(THREE_COMPANIES);
+    screenerFile('2021-03-31').flush(THREE_COMPANIES);
   });
 
   it('shows the range error for a typed date only when the field is left', async () => {
@@ -599,9 +612,7 @@ describe('Screener page', () => {
 
   it('shows an error with a retry that loads the same date again', async () => {
     harness = await RouterTestingHarness.create('/screener?date=2021-03-31');
-    http
-      .expectOne(`${API}?date=2021-03-31`)
-      .flush({}, { status: 503, statusText: 'Service Unavailable' });
+    screenerFile('2021-03-31').flush({}, { status: 503, statusText: 'Service Unavailable' });
     harness.detectChanges();
 
     expect(page().querySelector('[role="alert"]')?.textContent).toContain(
@@ -612,7 +623,7 @@ describe('Screener page', () => {
     harness.detectChanges();
     expect(page().querySelector('[role="status"]')?.textContent).toContain('Loading');
 
-    http.expectOne(`${API}?date=2021-03-31`).flush(THREE_COMPANIES);
+    screenerFile('2021-03-31').flush(THREE_COMPANIES);
     harness.detectChanges();
     expect(page().querySelector('[role="alert"]')).toBeNull();
     expect(shownTickers()).toEqual(['AAA', 'BBB', 'CCC']);
