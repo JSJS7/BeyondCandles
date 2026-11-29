@@ -386,7 +386,7 @@ class StockApiTests(unittest.TestCase):
         """Return sorted decimal strings, apply inclusive bounds and allow empty ranges."""
         rows = self.client.get("/stocks/AAPL/prices").json()
         self.assertEqual([row["date"] for row in rows], ["2020-01-02", "2020-01-03"])
-        self.assertIsInstance(rows[0]["close"], str)
+        self.assertIsInstance(rows[0]["adjusted_close"], str)
         bounded = self.client.get(
             "/stocks/AAPL/prices?start_date=2020-01-03&end_date=2020-01-03"
         )
@@ -394,6 +394,13 @@ class StockApiTests(unittest.TestCase):
         self.assertEqual(
             self.client.get("/stocks/AAPL/prices?start_date=2025-01-01").json(), []
         )
+
+    def test_price_rows_hold_only_the_date_and_adjusted_close(self):
+        """DEC-48: the site's files hold only what the chart draws, so the vendor's open,
+        high, low, close and volume stay in the database."""
+        rows = self.client.get("/stocks/AAPL/prices").json()
+
+        self.assertEqual(rows[0], {"date": "2020-01-02", "adjusted_close": "5"})
 
     def test_invalid_ranges_and_missing_financials(self):
         """Reject malformed/reversed dates and return an empty list for unavailable financials."""

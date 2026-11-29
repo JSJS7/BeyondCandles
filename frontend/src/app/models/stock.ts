@@ -6,14 +6,10 @@ export interface Stock {
   financial_history_note?: string | null;
 }
 
+// One session of the chart; the site's files hold only what the chart draws (DEC-48).
 export interface Price {
   date: string;
-  open: string;
-  high: string;
-  low: string;
-  close: string;
   adjusted_close: string;
-  volume: number;
 }
 
 export type FinancialStatus = 'ready' | 'not_available' | 'needs_review';

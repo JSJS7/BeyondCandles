@@ -87,7 +87,9 @@ def get_prices(
     if start_date and end_date and start_date > end_date:
         raise HTTPException(422, detail="start_date must not be later than end_date.")
     company = find_company(connection, ticker)
-    query = select(DailyPrice.__table__).where(DailyPrice.company_id == company["id"])
+    query = select(DailyPrice.date, DailyPrice.adjusted_close).where(
+        DailyPrice.company_id == company["id"]
+    )
     if start_date:
         query = query.where(DailyPrice.date >= start_date)
     if end_date:

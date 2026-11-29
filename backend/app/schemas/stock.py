@@ -33,13 +33,11 @@ class Stock(BaseModel):
 
 
 class Price(BaseModel):
+    """One session of the chart. The site's files hold only what the chart draws (DEC-48),
+    so the vendor's open, high, low, close and volume stay in the database."""
+
     date: date
-    open: DecimalValue
-    high: DecimalValue
-    low: DecimalValue
-    close: DecimalValue
     adjusted_close: DecimalValue
-    volume: int
 
 
 class FilingValue(BaseModel):

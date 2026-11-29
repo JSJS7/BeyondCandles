@@ -12,12 +12,7 @@ function makePrices(): Price[] {
     if (day.getUTCDay() !== 0 && day.getUTCDay() !== 6) {
       prices.push({
         date: day.toISOString().slice(0, 10),
-        open: '100',
-        high: '200',
-        low: '90',
-        close: '100',
         adjusted_close: String(100 + prices.length),
-        volume: 1000,
       });
     }
     day.setUTCDate(day.getUTCDate() + 1);

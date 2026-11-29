@@ -10,15 +10,7 @@ import {
 } from './price-chart-data';
 
 function price(date: string, adjusted = '100'): Price {
-  return {
-    date,
-    open: '100',
-    high: '110',
-    low: '90',
-    close: '100',
-    adjusted_close: adjusted,
-    volume: 1000,
-  };
+  return { date, adjusted_close: adjusted };
 }
 
 describe('Price chart ranges and presentation', () => {
