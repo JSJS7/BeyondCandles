@@ -135,8 +135,33 @@ def position(html, tag, end, expected=None, allocation=False):
     return matches[0]
 
 
-def verify_exception(html, current, end, parent_control=False):
-    """Reconcile parent income without treating a missing allocation as numeric zero."""
+GROUP_TOTAL_ALIAS_TAG = "IncomeLossFromContinuingOperationsIncludingPortionAttributableToNoncontrollingInterest"
+TOTAL_ALLOCATION_TAG = "NetIncomeLossAttributableToNoncontrollingInterest"
+CONTINUING_ALLOCATION_TAG = (
+    "IncomeLossFromContinuingOperationsAttributableToNoncontrollingEntity"
+)
+DISCONTINUED_ALLOCATION_TAG = (
+    "IncomeLossFromDiscontinuedOperationsNetOfTaxAttributableToNoncontrollingInterest"
+)
+PNC_ALLOCATION_TAG = "ComprehensiveIncomeNetOfTaxAttributableToNoncontrollingInterest"
+# A common-shareholder row is the parent's income only when its label says so plainly.
+NOT_PARENT_LABEL_WORDS = (
+    "common",
+    "preferred",
+    "noncontrolling",
+    "non controlling",
+    "continuing",
+)
+BOTTOM_LINE_LABELS = {
+    "net income",
+    "net income loss",
+    "net earnings",
+    "net earnings loss",
+}
+
+
+def statement_tags(html):
+    """The us-gaap tags of the statement's rows above the per-share amounts, with labels."""
     parser = StatementRows()
     parser.feed(html)
     present = set()
@@ -149,187 +174,201 @@ def verify_exception(html, current, end, parent_control=False):
                 if taxonomy == "us-gaap":
                     present.add(tag)
                     labels[tag] = row["cells"][0]
-    by_tag = defaultdict(list)
-    for fact in current:
-        if fact.taxonomy == "us-gaap" and fact.unit == "USD":
-            by_tag[fact.tag].append(fact)
+    return present, labels
 
-    def checked(tag, allocation=False):
-        candidates = by_tag[tag]
-        if len(candidates) != 1:
-            raise ValueError(f"Missing or conflicting fact for {tag}")
-        fact = candidates[0]
-        row, shown = position(html, tag, end, fact.value, allocation)
-        matches = matches_rendered_value(row, fact.value, end)
-        # SEC renderers negate deductions for presentation; source fact signs remain intact.
-        if not matches and allocation:
-            matches = matches_rendered_value(row, -fact.value, end)
-        if not matches:
-            raise ValueError(f"Source fact does not match the rendered {tag} position")
-        return fact
 
-    pnc = bool(current) and current[0].source_cik == PNC_CIK
-    group_alias = "IncomeLossFromContinuingOperationsIncludingPortionAttributableToNoncontrollingInterest"
-    if "ProfitLoss" in present or (pnc and group_alias in present):
-        if "ProfitLoss" in present:
-            total = checked("ProfitLoss")
+def verified_fact(html, end, by_tag, tag, allocation=False):
+    """The one fact of a tag, after checking that the statement shows its value."""
+    candidates = by_tag[tag]
+    if len(candidates) != 1:
+        raise ValueError(f"Missing or conflicting fact for {tag}")
+    fact = candidates[0]
+    row, _ = position(html, tag, end, fact.value, allocation)
+    matches = matches_rendered_value(row, fact.value, end)
+    # SEC renderers negate deductions for presentation; source fact signs remain intact.
+    if not matches and allocation:
+        matches = matches_rendered_value(row, -fact.value, end)
+    if not matches:
+        raise ValueError(f"Source fact does not match the rendered {tag} position")
+    return fact
+
+
+def group_total(html, end, by_tag, present, labels):
+    """The group's net income: the ProfitLoss row, or PNC's alias row labelled as it."""
+    if "ProfitLoss" in present:
+        return verified_fact(html, end, by_tag, "ProfitLoss")
+    candidates = by_tag["ProfitLoss"]
+    if (
+        len(candidates) != 1
+        or normalized_label(labels[GROUP_TOTAL_ALIAS_TAG]) != "net income loss"
+    ):
+        raise ValueError("Unverified alias for the total net-income row")
+    total = candidates[0]
+    position(html, GROUP_TOTAL_ALIAS_TAG, end, total.value)
+    return total
+
+
+def noncontrolling_deductions(html, end, by_tag, present, labels, total, pnc):
+    """The rows that the statement deducts from group income for other owners.
+
+    A continuing-only allocation cannot silently substitute for the total allocation:
+    it counts alone only when it equals the total one, or when nothing else is allocated
+    and income to common is the group's income less it.
+    """
+    deductions = [tag for tag in NCI_TAGS if tag in present]
+    continuing = CONTINUING_ALLOCATION_TAG
+    if continuing in deductions and DISCONTINUED_ALLOCATION_TAG in present:
+        deductions = [continuing, DISCONTINUED_ALLOCATION_TAG]
+    elif continuing in deductions:
+        if len(deductions) > 1:
+            deductions.remove(continuing)
         else:
-            candidates = by_tag["ProfitLoss"]
+            total_allocations = by_tag[TOTAL_ALLOCATION_TAG]
+            verified = verified_fact(html, end, by_tag, continuing, allocation=True)
             if (
-                len(candidates) != 1
-                or normalized_label(labels[group_alias]) != "net income loss"
+                len(total_allocations) == 1
+                and total_allocations[0].value == verified.value
             ):
-                raise ValueError("Unverified alias for the total net-income row")
-            total = candidates[0]
-            position(html, group_alias, end, total.value)
-        deductions = [tag for tag in NCI_TAGS if tag in present]
-        # A continuing-only allocation cannot silently substitute for the total allocation.
-        continuing = (
-            "IncomeLossFromContinuingOperationsAttributableToNoncontrollingEntity"
-        )
-        discontinued = "IncomeLossFromDiscontinuedOperationsNetOfTaxAttributableToNoncontrollingInterest"
-        if continuing in deductions and discontinued in present:
-            deductions = [continuing, discontinued]
-        elif continuing in deductions:
-            if len(deductions) > 1:
-                deductions.remove(continuing)
+                deductions = [continuing]
             else:
-                total_allocations = by_tag[
-                    "NetIncomeLossAttributableToNoncontrollingInterest"
-                ]
-                verified = checked(continuing, allocation=True)
-                if (
-                    len(total_allocations) == 1
-                    and total_allocations[0].value == verified.value
-                ):
-                    deductions = [continuing]
-                else:
-                    common = checked(COMMON_TAG)
-                    other_allocations = [
-                        tag for tag in PREFERRED_TAGS if tag in present
-                    ]
-                    if (
-                        other_allocations
-                        or common.value != total.value - verified.value
-                    ):
-                        raise ValueError(
-                            "Only a continuing-operations allocation is reported"
-                        )
-                    deductions = [continuing]
-        pnc_allocation = (
-            "ComprehensiveIncomeNetOfTaxAttributableToNoncontrollingInterest"
-        )
-        if pnc and not deductions and pnc_allocation in present:
-            if (
-                normalized_label(labels[pnc_allocation])
-                != "less net income attributable to noncontrolling interests"
-            ):
-                raise ValueError(
-                    "PNC allocation is not labelled as net income on the face statement"
-                )
-            deductions = [pnc_allocation]
-        subsidiary_dividends = [
-            tag
-            for tag in PREFERRED_TAGS
-            if tag in present and "subsidiar" in labels[tag].lower()
-        ]
-        deductions.extend(tag for tag in subsidiary_dividends if tag not in deductions)
-        if deductions:
-            selected = [total]
-            for tag in deductions:
-                selected.append(checked(tag, allocation=True))
-            coefficients = [1] + [-1] * len(deductions)
-            note = (
-                "Calculated from one income statement: deduct separately reported noncontrolling income "
-                "and subsidiary preferred dividends, before the parent's own preferred-shareholder adjustments."
-            )
-            if current[0].source_cik == FREEPORT_MCMORAN_CIK and any(
-                fact.value != 0
-                for fact in by_tag["PreferredStockDividendsAndOtherAdjustments"]
-            ):
-                note += (
-                    " The separate redemption/preferred adjustment is a per-share adjustment "
-                    "and is excluded from this net-income measure; this is not the EPS numerator."
-                )
-            return (
-                selected,
-                coefficients,
-                "Group net income - allocations to other owners",
-                note,
-            )
-        # Exact statement-specific mappings are permitted only after reviewing the full face.
-        other_allocations = [
-            tag for tag in NCI_TAGS if any(f.value != 0 for f in by_tag[tag])
-        ]
-        if other_allocations and not parent_control:
+                common = verified_fact(html, end, by_tag, COMMON_TAG)
+                other_allocations = [tag for tag in PREFERRED_TAGS if tag in present]
+                if other_allocations or common.value != total.value - verified.value:
+                    raise ValueError(
+                        "Only a continuing-operations allocation is reported"
+                    )
+                deductions = [continuing]
+    if pnc and not deductions and PNC_ALLOCATION_TAG in present:
+        if (
+            normalized_label(labels[PNC_ALLOCATION_TAG])
+            != "less net income attributable to noncontrolling interests"
+        ):
             raise ValueError(
-                "Nonzero allocations exist outside the face statement; parent definition needs review"
+                "PNC allocation is not labelled as net income on the face statement"
             )
-        if parent_control:
-            return (
-                [total],
-                [1],
-                None,
-                (
-                    "The same filing's statement of changes in equity assigns this entire net-income "
-                    "position to Mastercard stockholders. Separately tagged noncontrolling activity "
-                    "is not deducted a second time."
-                ),
+        deductions = [PNC_ALLOCATION_TAG]
+    subsidiary_dividends = [
+        tag
+        for tag in PREFERRED_TAGS
+        if tag in present and "subsidiar" in labels[tag].lower()
+    ]
+    deductions.extend(tag for tag in subsidiary_dividends if tag not in deductions)
+    return deductions
+
+
+def from_group_income(html, end, current, by_tag, present, labels, parent_control, pnc):
+    """Parent income as group income less the statement's allocations to other owners."""
+    total = group_total(html, end, by_tag, present, labels)
+    deductions = noncontrolling_deductions(
+        html, end, by_tag, present, labels, total, pnc
+    )
+    if deductions:
+        selected = [total]
+        for tag in deductions:
+            selected.append(verified_fact(html, end, by_tag, tag, allocation=True))
+        coefficients = [1] + [-1] * len(deductions)
+        note = (
+            "Calculated from one income statement: deduct separately reported noncontrolling income "
+            "and subsidiary preferred dividends, before the parent's own preferred-shareholder adjustments."
+        )
+        if current[0].source_cik == FREEPORT_MCMORAN_CIK and any(
+            fact.value != 0
+            for fact in by_tag["PreferredStockDividendsAndOtherAdjustments"]
+        ):
+            note += (
+                " The separate redemption/preferred adjustment is a per-share adjustment "
+                "and is excluded from this net-income measure; this is not the EPS numerator."
             )
+        return (
+            selected,
+            coefficients,
+            "Group net income - allocations to other owners",
+            note,
+        )
+    # Exact statement-specific mappings are permitted only after reviewing the full face.
+    other_allocations = [
+        tag for tag in NCI_TAGS if any(f.value != 0 for f in by_tag[tag])
+    ]
+    if other_allocations and not parent_control:
+        raise ValueError(
+            "Nonzero allocations exist outside the face statement; parent definition needs review"
+        )
+    if parent_control:
         return (
             [total],
             [1],
             None,
             (
-                "The reviewed income statement presents this as its net-income bottom line; "
-                "it does not present a separate noncontrolling allocation. This is an exact period mapping, not a general ProfitLoss fallback."
+                "The same filing's statement of changes in equity assigns this entire net-income "
+                "position to Mastercard stockholders. Separately tagged noncontrolling activity "
+                "is not deducted a second time."
             ),
         )
-    if COMMON_TAG in present:
-        common = checked(COMMON_TAG)
-        label = normalized_label(labels[COMMON_TAG])
-        exclusions = (
-            "common",
-            "preferred",
-            "noncontrolling",
-            "non controlling",
-            "continuing",
-        )
-        explicit_parent = "attributable to" in label and not any(
-            word in label for word in exclusions
-        )
-        if explicit_parent:
-            return (
-                [common],
-                [1],
-                None,
-                "The reviewed income statement explicitly labels this position as net income attributable to the parent issuer.",
-            )
-        allocations = [tag for tag in NCI_TAGS + PREFERRED_TAGS if tag in present]
-        if allocations or any(
-            f.value != 0 for tag in NCI_TAGS + PREFERRED_TAGS for f in by_tag[tag]
-        ):
-            raise ValueError(
-                "Common-shareholder income cannot substitute for parent income with unresolved allocations"
-            )
-        label = normalized_label(labels[COMMON_TAG])
-        if label not in {
-            "net income",
-            "net income loss",
-            "net earnings",
-            "net earnings loss",
-        }:
-            raise ValueError("No explicit unallocated net-income bottom line")
+    return (
+        [total],
+        [1],
+        None,
+        (
+            "The reviewed income statement presents this as its net-income bottom line; "
+            "it does not present a separate noncontrolling allocation. This is an exact period mapping, not a general ProfitLoss fallback."
+        ),
+    )
+
+
+def from_common_income(html, end, by_tag, present, labels):
+    """Parent income as the income-to-common row, when its label or the statement shows
+    that nothing is allocated to other owners."""
+    common = verified_fact(html, end, by_tag, COMMON_TAG)
+    label = normalized_label(labels[COMMON_TAG])
+    explicit_parent = "attributable to" in label and not any(
+        word in label for word in NOT_PARENT_LABEL_WORDS
+    )
+    if explicit_parent:
         return (
             [common],
             [1],
             None,
-            (
-                "The reviewed statement labels this position as its sole net-income bottom line, "
-                "without separate preferred-shareholder or noncontrolling allocations. "
-                "The common-shareholder concept is not used as a universal parent-income synonym."
-            ),
+            "The reviewed income statement explicitly labels this position as net income attributable to the parent issuer.",
         )
+    allocations = [tag for tag in NCI_TAGS + PREFERRED_TAGS if tag in present]
+    if allocations or any(
+        f.value != 0 for tag in NCI_TAGS + PREFERRED_TAGS for f in by_tag[tag]
+    ):
+        raise ValueError(
+            "Common-shareholder income cannot substitute for parent income with unresolved allocations"
+        )
+    if label not in BOTTOM_LINE_LABELS:
+        raise ValueError("No explicit unallocated net-income bottom line")
+    return (
+        [common],
+        [1],
+        None,
+        (
+            "The reviewed statement labels this position as its sole net-income bottom line, "
+            "without separate preferred-shareholder or noncontrolling allocations. "
+            "The common-shareholder concept is not used as a universal parent-income synonym."
+        ),
+    )
+
+
+def verify_exception(html, current, end, parent_control=False):
+    """Reconcile parent income without treating a missing allocation as numeric zero.
+
+    Returns (selected facts, coefficients, calculation, note). The statement either shows
+    group income with allocations to other owners, or an income-to-common bottom line.
+    """
+    present, labels = statement_tags(html)
+    by_tag = defaultdict(list)
+    for fact in current:
+        if fact.taxonomy == "us-gaap" and fact.unit == "USD":
+            by_tag[fact.tag].append(fact)
+    pnc = bool(current) and current[0].source_cik == PNC_CIK
+    if "ProfitLoss" in present or (pnc and GROUP_TOTAL_ALIAS_TAG in present):
+        return from_group_income(
+            html, end, current, by_tag, present, labels, parent_control, pnc
+        )
+    if COMMON_TAG in present:
+        return from_common_income(html, end, by_tag, present, labels)
     raise ValueError("No supported parent-income reconciliation on this statement")
 
 

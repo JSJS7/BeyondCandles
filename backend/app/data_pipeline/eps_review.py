@@ -5,6 +5,7 @@ import json
 import re
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from html import escape
@@ -665,6 +666,188 @@ def review_axon_revision(facts, evidence, fetch=False):
     return rule, record
 
 
+@dataclass
+class ExceptionRow:
+    """What the review found for one period: the source fact of its statement row."""
+
+    fact: dict
+    # The supplement record: where the fact was read (companyfacts or the instance).
+    record: dict
+    # The row on the income statement, with its label and EPS basis.
+    position: dict
+    status: str
+    note: str
+    statement: dict
+    summary: dict
+    source: dict
+
+
+def instance_candidates(
+    cik,
+    accession,
+    tag,
+    period,
+    *,
+    source_rule,
+    cached_entry,
+    facts,
+    evidence,
+    calendar,
+    fetch,
+):
+    """The EPS facts of the filing's original XBRL instance for the reviewed row.
+
+    Used when companyfacts lacks the fact or the company reports EPS per share class.
+    The filing's form and fiscal period come from its stored facts, amendments included.
+    """
+    if "instance" not in cached_entry and not fetch:
+        raise ValueError(
+            "Original class-specific EPS instance is not cached; use --fetch"
+        )
+    if fetch:
+        cache_instance(cik, accession, cached_entry)
+        write_json(EVIDENCE_INDEX, evidence)
+    metadata = {
+        "accession": accession,
+        "filed": date.fromisoformat(source_rule["filed"]),
+        "form": "10-K",
+        "fiscal_period": "FY",
+    }
+    filing_facts = [
+        fact
+        for fact in facts
+        if fact["source_cik"] == cik and fact["accession"] == accession
+    ]
+    if not filing_facts:
+        raise ValueError("EPS source filing metadata is unavailable")
+    metadata["form"] = filing_facts[0]["form"]
+    metadata["fiscal_period"] = filing_facts[0].get("fiscal_period")
+    return [
+        fact
+        for fact in instance_eps(
+            verify_reference(cached_entry["instance"]).read_bytes(),
+            cik,
+            metadata,
+        )
+        if fact["tag"] == tag and canonical_period(fact, calendar) == period
+    ]
+
+
+def exception_source(
+    entry, body, facts, cik, start, end, source_rule, evidence, calendar, fetch
+):
+    """Find a period's EPS row on its verified income statement and the one source fact
+    with that value. Raises ValueError or KeyError when the period stays unresolved.
+
+    The statement is the latest income statement verified by the revenue review, not an
+    arbitrary EPS note or segment table.
+    """
+    statement_ref = source_rule["evidence"]
+    summary_ref = source_rule["summary"]
+    html = verify_reference(statement_ref).read_text(encoding="utf-8")
+    tag, position, status, note = eps_position(html, cik, end)
+    accession = source_rule["accession"]
+    source_key = cik + ":" + accession
+    cached_entry = evidence.setdefault(source_key, {})
+    cached_entry.update(summary=summary_ref, statement=statement_ref)
+    if cik != entry["cik"]:
+        raise ValueError(
+            "Exceptional predecessor EPS needs a separately reviewed source"
+        )
+    candidates, _ = extract_facts(body, metrics={"eps_diluted": (tag,)})
+    candidates = [
+        dict(fact, source_cik=cik)
+        for fact in candidates
+        if fact["accession"] == accession
+        and canonical_period(dict(fact, source_cik=cik), calendar) == (start, end)
+    ]
+    source = entry["facts"]
+    source_kind = "companyfacts"
+    if not candidates or cik in CLASS_MEMBERS:
+        candidates = instance_candidates(
+            cik,
+            accession,
+            tag,
+            (start, end),
+            source_rule=source_rule,
+            cached_entry=cached_entry,
+            facts=facts,
+            evidence=evidence,
+            calendar=calendar,
+            fetch=fetch,
+        )
+        source = cached_entry["instance"]
+        source_kind = "instance"
+    matching = [
+        fact
+        for fact in candidates
+        if matches_rendered_value(position, fact["value"], end)
+    ]
+    if len(matching) != 1:
+        raise ValueError(
+            "EPS source fact does not match the unique annual statement value"
+        )
+    fact = matching[0]
+    record = {
+        "source_kind": source_kind,
+        "source": source,
+        "fact": json_fact(fact),
+    }
+    source_fact(record)
+    return ExceptionRow(
+        fact=fact,
+        record=record,
+        position=position,
+        status=status,
+        note=note,
+        statement=statement_ref,
+        summary=summary_ref,
+        source=source,
+    )
+
+
+def exception_rule(ticker, facts, start, end, found):
+    """The approval of a period's EPS: the selected fact, pinned to the period's variants
+    as the annual table lists them with that fact."""
+    updated_facts = list(facts)
+    fact = found.fact
+    identity = fact_identity(fact)
+    if not any(
+        fact_identity(existing_fact) == identity
+        for existing_fact in facts
+        if existing_fact["metric"] == "eps_diluted"
+    ):
+        updated_facts.append(dict(fact, history_eligible=True))
+    updated_period = next(
+        candidate
+        for candidate in annual_periods(updated_facts)
+        if candidate.period_start == start and candidate.period_end == end
+    )
+    variants = [
+        variant.model_copy(
+            update={
+                "statement_url": None,
+                "statement_label": None,
+                "statement_column": None,
+            }
+        )
+        for variant in updated_period.metrics["eps_diluted"].variants
+    ]
+    return {
+        "ticker": ticker,
+        "status": found.status,
+        "eps_basis": found.position["eps_basis"],
+        "observed_sha256": variants_fingerprint(variants),
+        "fact": identity,
+        "note": found.note,
+        "statement": found.statement,
+        "summary": found.summary,
+        "label": found.position["label"],
+        "column": f"12 months ended {end}; USD per share; selected security class",
+        "source": found.source,
+    }
+
+
 def review_eps(fetch=False):
     """Review missing/exceptional periods; standard diluted EPS remains an explicit standard concept."""
     issuers = identifiers()
@@ -720,121 +903,23 @@ def review_eps(fetch=False):
                     counts["diluted"] += 1
                     counts["exception_periods"] += 1
                     continue
-                source_rule = revenue[key]
-                # Reuse the verified latest income statement, not an arbitrary EPS note or segment table.
-                statement_ref = source_rule["evidence"]
-                summary_ref = source_rule["summary"]
-                html = verify_reference(statement_ref).read_text(encoding="utf-8")
-                tag, position, status, note = eps_position(html, cik, end)
-                accession = source_rule["accession"]
-                source_key = cik + ":" + accession
-                cached_entry = evidence.setdefault(source_key, {})
-                cached_entry.update(summary=summary_ref, statement=statement_ref)
-                if cik != entry["cik"]:
-                    raise ValueError(
-                        "Exceptional predecessor EPS needs a separately reviewed source"
-                    )
-                candidates, _ = extract_facts(body, metrics={"eps_diluted": (tag,)})
-                candidates = [
-                    dict(fact, source_cik=cik)
-                    for fact in candidates
-                    if fact["accession"] == accession
-                    and canonical_period(dict(fact, source_cik=cik), calendar)
-                    == (start, end)
-                ]
-                source = entry["facts"]
-                source_kind = "companyfacts"
-                if not candidates or cik in CLASS_MEMBERS:
-                    if "instance" not in cached_entry and not fetch:
-                        raise ValueError(
-                            "Original class-specific EPS instance is not cached; use --fetch"
-                        )
-                    if fetch:
-                        cache_instance(cik, accession, cached_entry)
-                        write_json(EVIDENCE_INDEX, evidence)
-                    metadata = {
-                        "accession": accession,
-                        "filed": date.fromisoformat(source_rule["filed"]),
-                        "form": "10-K",
-                        "fiscal_period": "FY",
-                    }
-                    # The filing form comes from its source facts, including amendments.
-                    filing_facts = [
-                        fact
-                        for fact in facts
-                        if fact["source_cik"] == cik and fact["accession"] == accession
-                    ]
-                    if not filing_facts:
-                        raise ValueError("EPS source filing metadata is unavailable")
-                    metadata["form"] = filing_facts[0]["form"]
-                    metadata["fiscal_period"] = filing_facts[0].get("fiscal_period")
-                    candidates = [
-                        fact
-                        for fact in instance_eps(
-                            verify_reference(cached_entry["instance"]).read_bytes(),
-                            cik,
-                            metadata,
-                        )
-                        if fact["tag"] == tag
-                        and canonical_period(fact, calendar) == (start, end)
-                    ]
-                    source = cached_entry["instance"]
-                    source_kind = "instance"
-                matching = [
-                    fact
-                    for fact in candidates
-                    if matches_rendered_value(position, fact["value"], end)
-                ]
-                if len(matching) != 1:
-                    raise ValueError(
-                        "EPS source fact does not match the unique annual statement value"
-                    )
-                fact = matching[0]
-                record = {
-                    "source_kind": source_kind,
-                    "source": source,
-                    "fact": json_fact(fact),
-                }
-                source_fact(record)
-                supplement["periods"][key] = record
-                updated_facts = list(facts)
-                identity = fact_identity(fact)
-                if not any(
-                    fact_identity(existing_fact) == identity
-                    for existing_fact in facts
-                    if existing_fact["metric"] == "eps_diluted"
-                ):
-                    updated_facts.append(dict(fact, history_eligible=True))
-                updated_period = next(
-                    candidate
-                    for candidate in annual_periods(updated_facts)
-                    if candidate.period_start == start and candidate.period_end == end
+                found = exception_source(
+                    entry,
+                    body,
+                    facts,
+                    cik,
+                    start,
+                    end,
+                    revenue[key],
+                    evidence,
+                    calendar,
+                    fetch,
                 )
-                variants = [
-                    variant.model_copy(
-                        update={
-                            "statement_url": None,
-                            "statement_label": None,
-                            "statement_column": None,
-                        }
-                    )
-                    for variant in updated_period.metrics["eps_diluted"].variants
-                ]
-                policy["periods"][key] = {
-                    "ticker": ticker,
-                    "status": status,
-                    "eps_basis": position["eps_basis"],
-                    "observed_sha256": variants_fingerprint(variants),
-                    "fact": identity,
-                    "note": note,
-                    "statement": statement_ref,
-                    "summary": summary_ref,
-                    "label": position["label"],
-                    "column": f"12 months ended {end}; USD per share; selected security class",
-                    "source": source,
-                }
-                counts[status] += 1
-                counts[position["eps_basis"]] += 1
+                supplement["periods"][key] = found.record
+                rule = exception_rule(ticker, facts, start, end, found)
+                policy["periods"][key] = rule
+                counts[rule["status"]] += 1
+                counts[rule["eps_basis"]] += 1
                 counts["exception_periods"] += 1
             except (ValueError, KeyError) as exc:
                 policy["unresolved"][key] = {"ticker": ticker, "reason": str(exc)}

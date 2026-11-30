@@ -354,15 +354,41 @@ def statement_nci_controls(html, reference):
     return controls
 
 
-def statement_positions(html, end, kind):
-    """Read date columns or dated equity roll-forwards; retain explicit parent/group scope."""
-    parser = StatementRows()
-    parser.feed(html)
-    headers = [row for row in parser.rows if row["header"]]
-    text = " ".join(cell for row in headers for cell in row["cells"]).lower()
-    if "usd" not in text:
-        raise ValueError("Statement currency is not explicitly USD")
-    scale = stated_dollar_scale(text) or 1
+STATEMENT_TAGS = PARENT_TAGS + (GROUP_TAG,) + COMPONENT_TAGS
+# Rows of an accounting-standard adoption restate an opening balance; they are skipped.
+ADOPTION_TERMS = ("adoption", "cumulative effect", "accounting standards update")
+EQUITY_LABEL_WORDS = (
+    "stockholder",
+    "shareholder",
+    "shareowner",
+    "partners capital",
+    "partners equity",
+)
+TOTAL_COLUMN_TITLES = ("total", "total equity", "total capital")
+# A parent column with one of these titles may also hold preferred or other equity.
+AMBIGUOUS_PARENT_TITLES = (
+    "stockholders equity",
+    "shareholders equity",
+    "total stockholders equity",
+    "total shareholders equity",
+)
+
+
+def position(scope, value, tag, label, column, **details):
+    """One position read from a statement, with its keys in the order of the reports."""
+    return {
+        "scope": scope,
+        "value": value,
+        "tag": tag,
+        "label": label,
+        "column": column,
+        **details,
+    }
+
+
+def header_columns(headers, kind):
+    """The header's date columns {column: date} and, in an equity statement, the titles of
+    its owner columns (parent, noncontrolling, total)."""
     date_columns = {}
     owner_columns = []
     for row in headers:
@@ -379,7 +405,125 @@ def statement_positions(html, end, kind):
             offset += span
         if kind == "equity" and not any(header_date(cell) for cell in row["cells"]):
             owner_columns = expand_columns(row["cells"], row["spans"])
+    return date_columns, owner_columns
+
+
+def is_parent_equity_label(label):
+    """Whether a row label names the owners' total equity, not liabilities or NCI."""
+    title = normalized_label(label)
+    equity_label = any(word in title for word in EQUITY_LABEL_WORDS)
+    equity_label = (
+        equity_label
+        or bool(re.fullmatch(r"total .+ equity", title))
+        or title == "parent equity"
+    )
+    return equity_label and "liabilities" not in title and "noncontrolling" not in title
+
+
+def period_end_amount(values, date_columns, end, scale):
+    """The row's one amount in the columns dated at the period end, or None."""
+    columns = [
+        column
+        for column, day in date_columns.items()
+        if day == end and column < len(values)
+    ]
+    amounts = [numeric(values[column], scale) for column in columns]
+    amounts = [amount for amount in amounts if amount is not None]
+    if len(amounts) != 1:
+        return None
+    return amounts[0]
+
+
+def noncontrolling_positions(tag, label, values, owner_columns, nci_columns, scale):
+    """A component row's amounts in the noncontrolling-interest columns."""
+    positions = []
+    for column in nci_columns:
+        if column < len(values):
+            minority = numeric(values[column], scale)
+            if minority is not None:
+                positions.append(
+                    position(
+                        "minority",
+                        minority,
+                        tag,
+                        label,
+                        owner_columns[column],
+                        layout="rollforward",
+                    )
+                )
+    return positions
+
+
+def group_column_positions(tag, label, values, owner_columns, nci_columns, scale):
+    """A group-equity row's amounts in the parent's and the noncontrolling columns."""
+    positions = []
+    for column, title in enumerate(owner_columns):
+        if column and column < len(values) and parent_column(title):
+            parent = numeric(values[column], scale)
+            if parent is not None:
+                stripped = (
+                    normalized_label(title)
+                    .replace(" member", "")
+                    .replace(" deficit", "")
+                )
+                positions.append(
+                    position(
+                        "parent",
+                        parent,
+                        tag,
+                        label,
+                        title,
+                        ambiguous_scope=stripped in AMBIGUOUS_PARENT_TITLES,
+                    )
+                )
+        if column in nci_columns and column < len(values):
+            minority = numeric(values[column], scale)
+            if minority is not None:
+                positions.append(position("minority", minority, tag, label, title))
+    return positions
+
+
+def first_total_column(owner_columns, values):
+    """The first owner column with a total or the parent's equity, or None."""
+    for column, title in enumerate(owner_columns):
+        if not column or column >= len(values):
+            continue
+        if normalized_label(title) in TOTAL_COLUMN_TITLES or parent_column(title):
+            return column
+    return None
+
+
+def scope_of(tag):
+    if tag in PARENT_TAGS:
+        return "parent"
+    if tag == GROUP_TAG:
+        return "group"
+    return "minority"
+
+
+def statement_positions(html, end, kind):
+    """Read date columns or dated equity roll-forwards; retain explicit parent/group scope.
+
+    A balance sheet, or an equity statement with date columns and no owner columns, is
+    read across its date columns ("balance" layout). Otherwise the equity statement is a
+    roll-forward: blocks of rows per year, read across its owner columns ("rollforward").
+    """
+    parser = StatementRows()
+    parser.feed(html)
+    headers = [row for row in parser.rows if row["header"]]
+    text = " ".join(cell for row in headers for cell in row["cells"]).lower()
+    if "usd" not in text:
+        raise ValueError("Statement currency is not explicitly USD")
+    scale = stated_dollar_scale(text) or 1
+    date_columns, owner_columns = header_columns(headers, kind)
     nci_columns = nci_column_indices(owner_columns)
+    has_owner_totals = any(
+        normalized_label(title) in ("total", "total equity") or parent_column(title)
+        for title in owner_columns[1:]
+    )
+    horizontal = kind == "balance" or (date_columns and not has_owner_totals)
+    layout = "balance" if horizontal else "rollforward"
+
     positions = []
     current_date = None
     for row in parser.rows:
@@ -399,10 +543,7 @@ def statement_positions(html, end, kind):
         row_date = header_date(label)
         if row_date:
             current_date = row_date
-        elif any(
-            term in label.lower()
-            for term in ("adoption", "cumulative effect", "accounting standards update")
-        ):
+        elif any(term in label.lower() for term in ADOPTION_TERMS):
             continue
         if "[member]" in label.lower():
             continue
@@ -410,156 +551,62 @@ def statement_positions(html, end, kind):
         if len(tags) != 1:
             continue
         taxonomy, tag = next(iter(tags))
-        if (
-            taxonomy != "us-gaap"
-            or tag not in PARENT_TAGS + (GROUP_TAG,) + COMPONENT_TAGS
-        ):
+        if taxonomy != "us-gaap" or tag not in STATEMENT_TAGS:
             continue
         values = expand_columns(row["cells"], row["spans"])
-        owners = any(
-            normalized_label(title) in ("total", "total equity") or parent_column(title)
-            for title in owner_columns[1:]
-        )
-        horizontal = kind == "balance" or (date_columns and not owners)
+
         if horizontal:
             if "beginning" in label.lower():
                 continue
-            if tag in PARENT_TAGS:
-                title = normalized_label(label)
-                equity_label = any(
-                    word in title
-                    for word in (
-                        "stockholder",
-                        "shareholder",
-                        "shareowner",
-                        "partners capital",
-                        "partners equity",
-                    )
-                )
-                equity_label = (
-                    equity_label
-                    or bool(re.fullmatch(r"total .+ equity", title))
-                    or title == "parent equity"
-                )
-                if (
-                    not equity_label
-                    or "liabilities" in title
-                    or "noncontrolling" in title
-                ):
-                    continue
-            columns = [
-                column
-                for column, day in date_columns.items()
-                if day == end and column < len(values)
-            ]
-            amounts = [numeric(values[column], scale) for column in columns]
-            amounts = [amount for amount in amounts if amount is not None]
-            if len(amounts) != 1:
+            if tag in PARENT_TAGS and not is_parent_equity_label(label):
                 continue
-            amount = amounts[0]
+            amount = period_end_amount(values, date_columns, end, scale)
+            if amount is None:
+                continue
+            source_column = str(end)
         else:
             if current_date != end:
                 continue
             if tag in COMPONENT_TAGS:
-                for column in nci_columns:
-                    if column < len(values):
-                        minority = numeric(values[column], scale)
-                        if minority is not None:
-                            positions.append(
-                                {
-                                    "scope": "minority",
-                                    "value": minority,
-                                    "tag": tag,
-                                    "label": label,
-                                    "column": owner_columns[column],
-                                    "layout": "rollforward",
-                                }
-                            )
+                positions.extend(
+                    noncontrolling_positions(
+                        tag, label, values, owner_columns, nci_columns, scale
+                    )
+                )
                 continue
             if tag == GROUP_TAG:
-                for column, title in enumerate(owner_columns):
-                    if column and column < len(values) and parent_column(title):
-                        parent = numeric(values[column], scale)
-                        if parent is not None:
-                            positions.append(
-                                {
-                                    "scope": "parent",
-                                    "value": parent,
-                                    "tag": tag,
-                                    "label": label,
-                                    "column": title,
-                                    "ambiguous_scope": normalized_label(title)
-                                    .replace(" member", "")
-                                    .replace(" deficit", "")
-                                    in (
-                                        "stockholders equity",
-                                        "shareholders equity",
-                                        "total stockholders equity",
-                                        "total shareholders equity",
-                                    ),
-                                }
-                            )
-                    if column in nci_columns and column < len(values):
-                        minority = numeric(values[column], scale)
-                        if minority is not None:
-                            positions.append(
-                                {
-                                    "scope": "minority",
-                                    "value": minority,
-                                    "tag": tag,
-                                    "label": label,
-                                    "column": title,
-                                }
-                            )
-            total_columns = [
-                column
-                for column, title in enumerate(owner_columns)
-                if column
-                and column < len(values)
-                and (
-                    normalized_label(title)
-                    in ("total", "total equity", "total capital")
-                    or parent_column(title)
+                positions.extend(
+                    group_column_positions(
+                        tag, label, values, owner_columns, nci_columns, scale
+                    )
                 )
-            ]
-            amount = numeric(values[total_columns[0]], scale) if total_columns else None
+            total_column = first_total_column(owner_columns, values)
+            amount = None
+            if total_column is not None:
+                amount = numeric(values[total_column], scale)
             if amount is None:
+                # A group row without a total keeps its column positions, without a layout.
                 continue
-        source_column = str(end) if horizontal else owner_columns[total_columns[0]]
-        if not horizontal and tag == GROUP_TAG:
-            controls = closed_parent_accounts(
-                owner_columns, values, total_columns[0], scale
-            )
-            if controls:
-                positions.append(
-                    {
-                        "scope": "parent",
-                        "value": amount,
-                        "tag": tag,
-                        "label": label,
-                        "column": source_column,
-                        "scope_control": controls,
-                    }
+            source_column = owner_columns[total_column]
+            if tag == GROUP_TAG:
+                controls = closed_parent_accounts(
+                    owner_columns, values, total_column, scale
                 )
-        scope = (
-            "parent"
-            if tag in PARENT_TAGS
-            else "group"
-            if tag == GROUP_TAG
-            else "minority"
-        )
-        positions.append(
-            {
-                "scope": scope,
-                "value": amount,
-                "tag": tag,
-                "label": label,
-                "column": source_column,
-            }
-        )
-        for position in positions[row_start:]:
-            position["layout"] = "balance" if horizontal else "rollforward"
+                if controls:
+                    positions.append(
+                        position(
+                            "parent",
+                            amount,
+                            tag,
+                            label,
+                            source_column,
+                            scope_control=controls,
+                        )
+                    )
 
+        positions.append(position(scope_of(tag), amount, tag, label, source_column))
+        for added in positions[row_start:]:
+            added["layout"] = layout
     return positions
 
 
@@ -950,6 +997,189 @@ def equity_tasks():
     return tasks, calendar
 
 
+def source_review(task, evidence, calendar, alternative_jobs):
+    """The choices that the period's own filings support, with the issues found.
+
+    A filing without a verified position adds its missing statements to
+    `alternative_jobs`, the files to download in a --fetch run.
+    """
+    choices, issues = [], []
+    visible_parents = set()
+    for cik, accession, filed in sorted(task["sources"]):
+        source = cik + ":" + accession
+        entry = evidence.get(source, {})
+        found_choices, found_issues, found, parents = source_choices(
+            task, cik, accession, filed, entry, calendar
+        )
+        choices.extend(found_choices)
+        issues.extend(found_issues)
+        visible_parents.update(parents)
+        if not found:
+            for kind in ("balance", "equity"):
+                if kind + "_files" not in entry:
+                    alternative_jobs.add((source, kind))
+            issues.append(
+                entry.get(
+                    "download_issue",
+                    "No verified parent-equity position in cached face statements",
+                )
+            )
+    return choices, issues, visible_parents
+
+
+def earlier_balance_choices(task, current, evidence, calendar, alternative_jobs):
+    """The latest parent fact, when an earlier balance sheet for the same day shows it.
+
+    Returns (choices, issues). The earlier annual report must show exactly this amount as
+    the parent's position; both filing versions are then pinned.
+    """
+    end = task["period"].period_end
+    choices, issues = [], []
+    old = earlier_annual_fact(task, current, PARENT_TAGS, calendar)
+    if not old:
+        return choices, issues
+    source = old["source_cik"] + ":" + old["accession"]
+    entry = evidence.get(source, {})
+    if "balance_files" not in entry:
+        alternative_jobs.add((source, "balance"))
+    for filename in entry.get("balance_files", []):
+        if filename not in entry:
+            continue
+        try:
+            positions = statement_positions(
+                verify_reference(entry[filename]).read_text(encoding="utf-8"),
+                end,
+                "balance",
+            )
+        except (OSError, ValueError) as exc:
+            issues.append(str(exc))
+            continue
+        parent_amounts = {
+            position["value"] for position in positions if position["scope"] == "parent"
+        }
+        if parent_amounts == {current["value"]}:
+            choices.append(
+                {
+                    "observed_sha256": variants_fingerprint(task["variants"]),
+                    "value": format(current["value"], "f"),
+                    "filed": str(current["filed"]),
+                    "accession": current["accession"],
+                    "anchor": fact_identity(current),
+                    "components": [
+                        {
+                            "fact": fact_identity(current),
+                            "coefficient": 1,
+                        }
+                    ],
+                    "calculation": None,
+                    "note": "The latest parent-equity fact is unchanged from the explicit parent position on an earlier balance sheet for the same day. Both filing versions are pinned; a new snapshot requires review.",
+                    "summary": entry["summary"],
+                    "statement": entry[filename],
+                }
+            )
+    return choices, issues
+
+
+def fallback_choices(task, evidence, calendar, visible_parents, alternative_jobs):
+    """Choices for a period whose own filings select nothing. Returns (choices, issues).
+
+    One parent amount in the latest filings, which no statement contradicts, may be
+    confirmed by an earlier balance sheet; without any parent fact, the group balance
+    may be confirmed by the annual report.
+    """
+    end = task["period"].period_end
+    choices, issues = [], []
+    current_dates = {filed for _, _, filed in task["sources"]}
+    current_parent: list[dict[str, Any]] = [
+        fact
+        for fact in task["facts"]
+        if fact["metric"] == "equity"
+        and fact["history_eligible"]
+        and fact["tag"] in PARENT_TAGS
+        and fact["filed"] in current_dates
+        and canonical_period(fact, calendar)[1] == end
+    ]
+    amounts = {fact["value"] for fact in current_parent}
+    if len(amounts) == 1 and not (visible_parents - amounts):
+        current = max(
+            current_parent, key=lambda fact: (fact["filed"], fact["accession"])
+        )
+        found_choices, found_issues = earlier_balance_choices(
+            task, current, evidence, calendar, alternative_jobs
+        )
+        choices.extend(found_choices)
+        issues.extend(found_issues)
+    if not current_parent:
+        confirmed = group_confirmed_by_annual_report(
+            task, evidence, calendar, visible_parents, alternative_jobs
+        )
+        if confirmed:
+            choices.append(confirmed)
+    return choices, issues
+
+
+def unresolved_period(task, evidence, issues, alternative_jobs):
+    """The policy entry of a period without a selected parent balance.
+
+    A filing with an instance but no scope evidence adds it to `alternative_jobs`.
+    """
+    conflicting = any("Conflicting" in reason for reason in issues)
+    note = (
+        "Reported versions or ownership scopes disagree; no parent balance has been selected."
+        if conflicting
+        else "The parent balance has not yet been matched to this date and ownership scope in the source report."
+    )
+    for cik, accession, _ in task["sources"]:
+        source = cik + ":" + accession
+        entry = evidence.get(source, {})
+        if "instance" in entry and "scope_files" not in entry:
+            alternative_jobs.add((source, "scope"))
+    return {
+        "note": note,
+        "sources": [
+            {
+                "source_cik": cik,
+                "accession": accession,
+                "filed": str(filed),
+                "statements": [
+                    reference
+                    for name, reference in evidence.get(
+                        cik + ":" + accession, {}
+                    ).items()
+                    if name.endswith(".htm") and isinstance(reference, dict)
+                ],
+            }
+            for cik, accession, filed in sorted(task["sources"])
+        ],
+        "ticker": task["ticker"],
+        "fiscal_year": task["period"].fiscal_year,
+        "reasons": sorted(set(issues)) or ["Conflicting parent-equity amounts"],
+    }
+
+
+def equity_report(tasks, policy):
+    """The review report: approved and unresolved periods per company, and totals."""
+    report = {"status": "reviewed", "companies": {}, "totals": {}}
+    for task in tasks:
+        key = f"{task['primary']}:{task['period'].period_end}"
+        company = report["companies"].setdefault(
+            task["ticker"], {"approved": 0, "unresolved": []}
+        )
+        if key in policy["periods"]:
+            company["approved"] += 1
+        else:
+            company["unresolved"].append(policy["unresolved"][key])
+    report["totals"] = {
+        "companies": len(report["companies"]),
+        "periods": len(tasks),
+        "approved": len(policy["periods"]),
+        "unresolved": len(policy["unresolved"]),
+    }
+    if policy["unresolved"]:
+        report["status"] = "completed_with_gaps"
+    return report
+
+
 def review_equity(fetch=False):
     """Prepare exact period approvals; unresolved positions stay visible without invented zeros."""
     tasks, calendar = equity_tasks()
@@ -975,164 +1205,35 @@ def review_equity(fetch=False):
         "periods": {},
         "unresolved": {},
     }
-    report = {"status": "reviewed", "companies": {}, "totals": {}}
     alternative_jobs = set()
     for task in tasks:
-        period = task["period"]
-        end = period.period_end
-        key = f"{task['primary']}:{end}"
-        choices, issues = [], []
-        visible_parents = set()
-        for cik, accession, filed in sorted(task["sources"]):
-            source = cik + ":" + accession
-            entry = evidence.get(source, {})
-            found_choices, found_issues, found, parents = source_choices(
-                task, cik, accession, filed, entry, calendar
-            )
-            choices.extend(found_choices)
-            issues.extend(found_issues)
-            visible_parents.update(parents)
-            if not found:
-                for kind in ("balance", "equity"):
-                    if kind + "_files" not in entry:
-                        alternative_jobs.add((source, kind))
-                issues.append(
-                    entry.get(
-                        "download_issue",
-                        "No verified parent-equity position in cached face statements",
-                    )
-                )
+        key = f"{task['primary']}:{task['period'].period_end}"
+        choices, issues, visible_parents = source_review(
+            task, evidence, calendar, alternative_jobs
+        )
         if not choices or len({Decimal(choice["value"]) for choice in choices}) > 1:
             for cik, accession, _ in task["sources"]:
                 source = cik + ":" + accession
                 if "instance" not in evidence.get(source, {}):
                     alternative_jobs.add((source, "instance"))
         if not choices:
-            current_dates = {filed for _, _, filed in task["sources"]}
-            current_parent: list[dict[str, Any]] = [
-                fact
-                for fact in task["facts"]
-                if fact["metric"] == "equity"
-                and fact["history_eligible"]
-                and fact["tag"] in PARENT_TAGS
-                and fact["filed"] in current_dates
-                and canonical_period(fact, calendar)[1] == end
-            ]
-            amounts = {fact["value"] for fact in current_parent}
-            if len(amounts) == 1 and not (visible_parents - amounts):
-                current = max(
-                    current_parent, key=lambda fact: (fact["filed"], fact["accession"])
-                )
-                old = earlier_annual_fact(task, current, PARENT_TAGS, calendar)
-                if old:
-                    source = old["source_cik"] + ":" + old["accession"]
-                    entry = evidence.get(source, {})
-                    if "balance_files" not in entry:
-                        alternative_jobs.add((source, "balance"))
-                    for filename in entry.get("balance_files", []):
-                        if filename not in entry:
-                            continue
-                        try:
-                            positions = statement_positions(
-                                verify_reference(entry[filename]).read_text(
-                                    encoding="utf-8"
-                                ),
-                                end,
-                                "balance",
-                            )
-                        except (OSError, ValueError) as exc:
-                            issues.append(str(exc))
-                            continue
-                        parent_amounts = {
-                            position["value"]
-                            for position in positions
-                            if position["scope"] == "parent"
-                        }
-                        if parent_amounts == {current["value"]}:
-                            choices.append(
-                                {
-                                    "observed_sha256": variants_fingerprint(
-                                        task["variants"]
-                                    ),
-                                    "value": format(current["value"], "f"),
-                                    "filed": str(current["filed"]),
-                                    "accession": current["accession"],
-                                    "anchor": fact_identity(current),
-                                    "components": [
-                                        {
-                                            "fact": fact_identity(current),
-                                            "coefficient": 1,
-                                        }
-                                    ],
-                                    "calculation": None,
-                                    "note": "The latest parent-equity fact is unchanged from the explicit parent position on an earlier balance sheet for the same day. Both filing versions are pinned; a new snapshot requires review.",
-                                    "summary": entry["summary"],
-                                    "statement": entry[filename],
-                                }
-                            )
-            if not current_parent:
-                confirmed = group_confirmed_by_annual_report(
-                    task, evidence, calendar, visible_parents, alternative_jobs
-                )
-                if confirmed:
-                    choices.append(confirmed)
+            found_choices, found_issues = fallback_choices(
+                task, evidence, calendar, visible_parents, alternative_jobs
+            )
+            choices.extend(found_choices)
+            issues.extend(found_issues)
         if choices and len({Decimal(choice["value"]) for choice in choices}) == 1:
             policy["periods"][key] = min(
                 choices, key=lambda choice: len(choice["components"])
             )
         else:
-            conflicting = any("Conflicting" in reason for reason in issues)
-            note = (
-                "Reported versions or ownership scopes disagree; no parent balance has been selected."
-                if conflicting
-                else "The parent balance has not yet been matched to this date and ownership scope in the source report."
+            policy["unresolved"][key] = unresolved_period(
+                task, evidence, issues, alternative_jobs
             )
-            for cik, accession, _ in task["sources"]:
-                source = cik + ":" + accession
-                entry = evidence.get(source, {})
-                if "instance" in entry and "scope_files" not in entry:
-                    alternative_jobs.add((source, "scope"))
-            policy["unresolved"][key] = {
-                "note": note,
-                "sources": [
-                    {
-                        "source_cik": cik,
-                        "accession": accession,
-                        "filed": str(filed),
-                        "statements": [
-                            reference
-                            for name, reference in evidence.get(
-                                cik + ":" + accession, {}
-                            ).items()
-                            if name.endswith(".htm") and isinstance(reference, dict)
-                        ],
-                    }
-                    for cik, accession, filed in sorted(task["sources"])
-                ],
-                "ticker": task["ticker"],
-                "fiscal_year": period.fiscal_year,
-                "reasons": sorted(set(issues)) or ["Conflicting parent-equity amounts"],
-            }
     if fetch and alternative_jobs:
         cache_evidence(alternative_jobs, evidence)
         return review_equity(fetch=False)
-    for task in tasks:
-        key = f"{task['primary']}:{task['period'].period_end}"
-        company = report["companies"].setdefault(
-            task["ticker"], {"approved": 0, "unresolved": []}
-        )
-        if key in policy["periods"]:
-            company["approved"] += 1
-        else:
-            company["unresolved"].append(policy["unresolved"][key])
-    report["totals"] = {
-        "companies": len(report["companies"]),
-        "periods": len(tasks),
-        "approved": len(policy["periods"]),
-        "unresolved": len(policy["unresolved"]),
-    }
-    if policy["unresolved"]:
-        report["status"] = "completed_with_gaps"
+    report = equity_report(tasks, policy)
     policy["excluded_variants"] = [
         {
             "source_cik": cik,

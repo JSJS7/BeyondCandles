@@ -198,108 +198,62 @@ def normalized_label(value):
     return " ".join(re.sub(r"[^a-z ]", " ", value).split())
 
 
-def statement_total(
-    html,
-    end=None,
-    concept=None,
-    extra_labels=(),
-    *,
-    stop_at_costs=True,
-    stop_at_dimensions=False,
-    per_share=False,
-    past_per_share=False,
-    concept_taxonomy="us-gaap",
-):
-    """Accept exactly one explicit total row; never infer a total from its numeric size.
+# Rows from which an income statement shows costs; revenue rows below them repeat
+# revenue by product or segment.
+COST_SECTION_TAGS = (
+    "GrossProfit",
+    "OperatingExpenses",
+    "CostsAndExpenses",
+    "IncomeTaxExpenseBenefit",
+    "NetIncomeLoss",
+    "ProfitLoss",
+    "BenefitsLossesAndExpenses",
+)
 
-    past_per_share keeps reading after the per-share rows, for a reviewed statement that
-    lists its revenue rows below them. concept_taxonomy names the taxonomy of `concept`,
-    for a reviewed custom concept (ICE's revenues less transaction-based expenses).
-    """
-    parser = StatementRows()
-    parser.feed(html)
-    candidates = []
-    headers = []
-    date_headers = []
-    duration_headers = []
-    stub_columns = 0
-    revenue_section = False
-    for row in parser.rows:
+
+class HeaderColumns:
+    """The header rows of a statement table, read one by one: all their text, the date
+    of every value column and whether each column covers twelve months."""
+
+    def __init__(self):
+        self.texts = []
+        self.dates = []
+        self.twelve_months = []
+        # Label columns before the first value column.
+        self.stub_columns = 0
+
+    def read(self, row):
         cells = row["cells"]
-        if stop_at_dimensions and any(tag.endswith("Axis") for _, tag in row["tags"]):
-            break
-        if row["header"]:
-            headers.extend(cells)
-            if any("months ended" in cell.lower() for cell in cells):
-                duration_headers = []
-                for cell, span in zip(cells[1:], row["spans"][1:], strict=True):
-                    duration_headers.extend(
-                        [cell.lower().startswith("12 months")] * span
-                    )
-                stub_columns = row["spans"][0] - 1
-            dates = []
-            recognized_header = True
-            for cell, span in zip(cells, row["spans"], strict=True):
-                # Only a cell starting with a date names a date column.
-                parsed = header_date(cell) if re.match(HEADER_DATE, cell) else None
-                if parsed is None and cell and not re.fullmatch(r"\[\d+\]", cell):
-                    recognized_header = False
-                dates.extend([parsed] * span)
-            if recognized_header and any(dates):
-                date_headers = dates
-        if (
-            not stop_at_costs
-            and not per_share
-            and not past_per_share
-            and any(tag.startswith("EarningsPerShare") for _, tag in row["tags"])
-        ):
-            break
-        # Later portions of this rendered table can repeat revenue by product/segment.
-        if stop_at_costs and any(
-            tag.startswith("CostOf")
-            or tag
-            in (
-                "GrossProfit",
-                "OperatingExpenses",
-                "CostsAndExpenses",
-                "IncomeTaxExpenseBenefit",
-                "NetIncomeLoss",
-                "ProfitLoss",
-                "BenefitsLossesAndExpenses",
-            )
-            for _, tag in row["tags"]
-        ):
-            break
-        if not cells or len(cells) < 2 or row["header"]:
-            continue
-        if any(tag == "RevenuesAbstract" for _, tag in row["tags"]):
-            revenue_section = True
-        label = normalized_label(cells[0])
-        is_section_total = (
-            revenue_section
-            and label == "total"
-            and row["tags"] == {("us-gaap", "Revenues")}
-        )
-        if concept is not None:
-            recognized = row["tags"] == {(concept_taxonomy, concept)}
-        else:
-            recognized = (
-                label in TOTAL_LABELS or label in extra_labels or is_section_total
-            )
-        if not recognized:
-            continue
-        tags = row["tags"]
-        if len(tags) == 1 and any(re.search(r"\d", cell) for cell in cells[1:]):
-            taxonomy, tag = next(iter(tags))
-            values = expand_columns(cells[1:], row["spans"][1:])
-            candidates.append(
-                {
-                    "taxonomy": taxonomy,
-                    "tag": tag,
-                    "label": cells[0],
-                    "values": values[stub_columns:],
-                }
-            )
+        self.texts.extend(cells)
+        if any("months ended" in cell.lower() for cell in cells):
+            self.twelve_months = []
+            for cell, span in zip(cells[1:], row["spans"][1:], strict=True):
+                self.twelve_months.extend([cell.lower().startswith("12 months")] * span)
+            self.stub_columns = row["spans"][0] - 1
+        dates = []
+        recognized_header = True
+        for cell, span in zip(cells, row["spans"], strict=True):
+            # Only a cell starting with a date names a date column.
+            parsed = header_date(cell) if re.match(HEADER_DATE, cell) else None
+            if parsed is None and cell and not re.fullmatch(r"\[\d+\]", cell):
+                recognized_header = False
+            dates.extend([parsed] * span)
+        if recognized_header and any(dates):
+            self.dates = dates
+
+
+def starts_costs(tags):
+    return any(tag.startswith("CostOf") or tag in COST_SECTION_TAGS for _, tag in tags)
+
+
+def unique_total(candidates, end, column_dates, concept):
+    """The one total row among the candidates, preferring an explicit total.
+
+    With `end`, only rows with a value in a column of that date count. Banks present
+    their GAAP revenue after interest expense; the gross revenue stays another source
+    rather than an alias. A face statement may show both contract revenue and an
+    explicit total including leases.
+    """
     if end is not None:
         # Values may still contain a footnote column here; lengths are checked after trimming.
         candidates = [
@@ -308,12 +262,10 @@ def statement_total(
             if any(
                 column_end == end and re.search(r"\d", value)
                 for column_end, value in zip(
-                    date_headers, candidate["values"], strict=False
+                    column_dates, candidate["values"], strict=False
                 )
             )
         ]
-    # Banks present their GAAP revenue after interest expense. Preserve the gross
-    # revenue as another source, rather than treating the two definitions as aliases.
     net_interest_totals = [
         candidate
         for candidate in candidates
@@ -321,7 +273,6 @@ def statement_total(
     ]
     if len(net_interest_totals) == 1:
         candidates = net_interest_totals
-    # A face statement may show both contract revenue and an explicit total including leases.
     explicit_totals = [
         candidate
         for candidate in candidates
@@ -352,38 +303,115 @@ def statement_total(
         and (total["taxonomy"], total["tag"]) not in CUSTOM_REVENUE_TAGS
     ):
         raise ValueError("Unreviewed custom revenue concept")
-    header = " ".join(headers).lower()
+    return total
+
+
+def currency_scale(header):
+    """The dollar scale the header states (1, thousands, millions); the header must say USD."""
     if "usd" not in header:
         raise ValueError("Income statement currency is not explicitly USD")
     scale = stated_dollar_scale(header)
-    if scale is None:
-        # A share-count scale does not scale currency amounts (e.g. COR reports
-        # dollar amounts in full and only its share counts in thousands).
-        currency_header = re.sub(
-            r"shares\s+in\s+(?:thousands|millions|billions)", "", header
+    if scale is not None:
+        return scale
+    # A share-count scale does not scale currency amounts (e.g. COR reports
+    # dollar amounts in full and only its share counts in thousands).
+    currency_header = re.sub(
+        r"shares\s+in\s+(?:thousands|millions|billions)", "", header
+    )
+    scales = {name for name in SCALES if "in " + name in currency_header}
+    if len(scales) > 1:
+        raise ValueError("Ambiguous income statement scale")
+    return SCALES[next(iter(scales))] if scales else 1
+
+
+def statement_total(
+    html,
+    end=None,
+    concept=None,
+    extra_labels=(),
+    *,
+    stop_at_costs=True,
+    stop_at_dimensions=False,
+    per_share=False,
+    past_per_share=False,
+    concept_taxonomy="us-gaap",
+):
+    """Accept exactly one explicit total row; never infer a total from its numeric size.
+
+    past_per_share keeps reading after the per-share rows, for a reviewed statement that
+    lists its revenue rows below them. concept_taxonomy names the taxonomy of `concept`,
+    for a reviewed custom concept (ICE's revenues less transaction-based expenses).
+    """
+    parser = StatementRows()
+    parser.feed(html)
+    header = HeaderColumns()
+    candidates = []
+    revenue_section = False
+    for row in parser.rows:
+        cells = row["cells"]
+        if stop_at_dimensions and any(tag.endswith("Axis") for _, tag in row["tags"]):
+            break
+        if row["header"]:
+            header.read(row)
+        if (
+            not stop_at_costs
+            and not per_share
+            and not past_per_share
+            and any(tag.startswith("EarningsPerShare") for _, tag in row["tags"])
+        ):
+            break
+        # Later portions of this rendered table can repeat revenue by product/segment.
+        if stop_at_costs and starts_costs(row["tags"]):
+            break
+        if not cells or len(cells) < 2 or row["header"]:
+            continue
+        if any(tag == "RevenuesAbstract" for _, tag in row["tags"]):
+            revenue_section = True
+        label = normalized_label(cells[0])
+        is_section_total = (
+            revenue_section
+            and label == "total"
+            and row["tags"] == {("us-gaap", "Revenues")}
         )
-        scales = {name for name in SCALES if "in " + name in currency_header}
-        if len(scales) > 1:
-            raise ValueError("Ambiguous income statement scale")
-        scale = SCALES[next(iter(scales))] if scales else 1
-    total["scale"] = scale
-    if per_share:
-        # Statement totals may be in millions; EPS is already reported per share.
-        total["scale"] = 1
-    total["headers"] = headers
+        if concept is not None:
+            recognized = row["tags"] == {(concept_taxonomy, concept)}
+        else:
+            recognized = (
+                label in TOTAL_LABELS or label in extra_labels or is_section_total
+            )
+        if not recognized:
+            continue
+        tags = row["tags"]
+        if len(tags) == 1 and any(re.search(r"\d", cell) for cell in cells[1:]):
+            taxonomy, tag = next(iter(tags))
+            values = expand_columns(cells[1:], row["spans"][1:])
+            candidates.append(
+                {
+                    "taxonomy": taxonomy,
+                    "tag": tag,
+                    "label": cells[0],
+                    "values": values[header.stub_columns :],
+                }
+            )
+
+    total = unique_total(candidates, end, header.dates, concept)
+    scale = currency_scale(" ".join(header.texts).lower())
+    # Statement totals may be in millions; EPS is already reported per share.
+    total["scale"] = 1 if per_share else scale
+    total["headers"] = header.texts
     # SEC sometimes inserts an empty footnote column before all monetary columns.
-    while len(total["values"]) > len(date_headers) and total["values"][0] == "":
+    while len(total["values"]) > len(header.dates) and total["values"][0] == "":
         total["values"].pop(0)
-    if len(date_headers) != len(total["values"]):
+    if len(header.dates) != len(total["values"]):
         raise ValueError(
             "Income statement dates cannot be matched unambiguously to value columns"
         )
-    if len(duration_headers) != len(date_headers) or not any(duration_headers):
+    if len(header.twelve_months) != len(header.dates) or not any(header.twelve_months):
         raise ValueError(
             "Income statement does not identify its annual columns unambiguously"
         )
-    total["dates"] = date_headers
-    total["annual_columns"] = duration_headers
+    total["dates"] = header.dates
+    total["annual_columns"] = header.twelve_months
     return total
 
 

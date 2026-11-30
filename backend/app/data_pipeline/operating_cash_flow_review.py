@@ -504,6 +504,137 @@ def resolve_reviewed_period(task, calendar, reference, positions, current, excep
     }
 
 
+def statement_choice(task, calendar, entry, reference, current, exceptions):
+    """The choice that one cash flow statement of the filing supports.
+
+    A reviewed exception for the period decides first; otherwise the statement's own
+    positions give the whole-company total, or a reviewed continuing amount. Raises
+    ValueError or ParseError when the statement does not support a choice.
+    """
+    end = task["period"].period_end
+    positions, discontinued = cash_positions(
+        verify_reference(reference).read_text(encoding="utf-8"), end
+    )
+    resolution = resolve_reviewed_period(
+        task, calendar, reference, positions, current, exceptions
+    )
+    if resolution:
+        return resolution
+    selected, calculation, note = choose_positions(positions, discontinued)
+    components = [
+        source_component(position, current, current[0], reference)
+        for position in selected
+    ]
+    value = exact_sum(Decimal(component["fact"]["value"]) for component in components)
+    return {
+        "observed_sha256": variants_fingerprint(task["variants"]),
+        "anchor": fact_identity(current[0]),
+        "components": components,
+        "value": format(value, "f"),
+        "calculation": calculation,
+        "note": note,
+        "summary": entry["summary"],
+        "statement": reference,
+    }
+
+
+def period_choices(task, evidence, calendar, exceptions):
+    """The choices that the period's latest filings support, with the issues found."""
+    start, end = task["period"].period_start, task["period"].period_end
+    choices, issues = [], []
+    for cik, accession, _ in sorted(task["sources"]):
+        entry = evidence.get(cik + ":" + accession, {})
+        if "summary" not in entry:
+            issues.append(
+                "The latest filing evidence is not cached; rerun with --fetch"
+            )
+            continue
+        current = [
+            fact
+            for fact in task["facts"]
+            if fact["metric"] == "operating_cash_flow"
+            and fact["history_eligible"]
+            and fact["source_cik"] == cik
+            and fact["accession"] == accession
+            and canonical_period(fact, calendar) == (start, end)
+        ]
+        if not current:
+            issues.append("No stored filing anchor for this annual cash flow")
+            continue
+        filenames = cash_flow_files(
+            verify_reference(entry["summary"]).read_bytes(), cik
+        )
+        if (
+            cik == MARRIOTT_CIK
+            and accession == "0001628280-19-002337"
+            and str(end) == "2016-12-31"
+        ):
+            # This note presents the restated consolidated annual column before old-basis dimensions.
+            filenames = ["R51.htm"]
+        for filename in filenames:
+            if filename not in entry:
+                issues.append(
+                    "The cash-flow statement is not cached; rerun with --fetch"
+                )
+                continue
+            try:
+                choices.append(
+                    statement_choice(
+                        task, calendar, entry, entry[filename], current, exceptions
+                    )
+                )
+            except (ValueError, ET.ParseError) as exc:
+                issues.append(str(exc))
+    return choices, issues
+
+
+def unresolved_issue(task, evidence, issues):
+    """The policy entry of a period without a verified choice, with its evidence."""
+    period = task["period"]
+    issue = {
+        "observed_sha256": variants_fingerprint(task["variants"]),
+        "ticker": task["ticker"],
+        "fiscal_year": period.fiscal_year,
+        "period_start": str(period.period_start),
+        "period_end": str(period.period_end),
+        "reasons": sorted(set(issues))
+        or ["Missing or conflicting annual operating cash flows"],
+    }
+    references = {}
+    for cik, accession, _ in sorted(task["sources"]):
+        entry = evidence.get(cik + ":" + accession, {})
+        for reference in entry.values():
+            if isinstance(reference, dict) and "url" in reference:
+                references[reference["url"]] = reference
+    issue["evidence"] = sorted(references.values(), key=lambda item: item["url"])
+    if issue["reasons"] == [
+        "Continuing-only operating cash flow cannot stand for the whole-company total"
+    ]:
+        issue["note"] = (
+            "The latest report identifies continuing-only operating cash flow, but a separate discontinued operating component has not been established. Aggregate discontinued cash flow and discontinued net income cannot replace that component. The whole-company amount remains unverified; no zero is assumed."
+        )
+    else:
+        issue["note"] = "Source verification remains incomplete: " + "; ".join(
+            issue["reasons"]
+        )
+    if task["ticker"] == "C":
+        for reference in issue["evidence"]:
+            if not reference["url"].endswith(".htm"):
+                continue
+            parser = StatementRows()
+            parser.feed(verify_reference(reference).read_text(encoding="utf-8"))
+            text = " ".join(
+                cell for row in parser.rows for cell in row["cells"]
+            ).lower()
+            if re.search(r"cash flows.{0,120}not material", text):
+                issue["note"] += (
+                    " Citigroup describes discontinued cash flows as not material without disclosing the operating amount."
+                )
+                issue["scope_disclosure"] = reference
+                break
+    return issue
+
+
 def review_cash_flow(fetch=False):
     """Publish source-backed operating-cash-flow choices and reproducible coverage gaps."""
     tasks, calendar, issuers, history = cash_flow_tasks()
@@ -539,77 +670,7 @@ def review_cash_flow(fetch=False):
         start, end = period.period_start, period.period_end
         issuer = period_issuer(task["facts"], start, end, calendar)
         key = period_key(issuer, start, end)
-        choices, issues = [], []
-        for cik, accession, _ in sorted(task["sources"]):
-            entry = evidence.get(cik + ":" + accession, {})
-            if "summary" not in entry:
-                issues.append(
-                    "The latest filing evidence is not cached; rerun with --fetch"
-                )
-                continue
-            current = [
-                fact
-                for fact in task["facts"]
-                if fact["metric"] == "operating_cash_flow"
-                and fact["history_eligible"]
-                and fact["source_cik"] == cik
-                and fact["accession"] == accession
-                and canonical_period(fact, calendar) == (start, end)
-            ]
-            if not current:
-                issues.append("No stored filing anchor for this annual cash flow")
-                continue
-            filenames = cash_flow_files(
-                verify_reference(entry["summary"]).read_bytes(), cik
-            )
-            if (
-                cik == MARRIOTT_CIK
-                and accession == "0001628280-19-002337"
-                and str(end) == "2016-12-31"
-            ):
-                # This note presents the restated consolidated annual column before old-basis dimensions.
-                filenames = ["R51.htm"]
-            for filename in filenames:
-                if filename not in entry:
-                    issues.append(
-                        "The cash-flow statement is not cached; rerun with --fetch"
-                    )
-                    continue
-                reference = entry[filename]
-                try:
-                    positions, discontinued = cash_positions(
-                        verify_reference(reference).read_text(encoding="utf-8"), end
-                    )
-                    resolution = resolve_reviewed_period(
-                        task, calendar, reference, positions, current, exceptions
-                    )
-                    if resolution:
-                        choices.append(resolution)
-                        continue
-                    selected, calculation, note = choose_positions(
-                        positions, discontinued
-                    )
-                    components = [
-                        source_component(position, current, current[0], reference)
-                        for position in selected
-                    ]
-                    value = exact_sum(
-                        Decimal(component["fact"]["value"]) for component in components
-                    )
-                    choices.append(
-                        {
-                            "observed_sha256": variants_fingerprint(task["variants"]),
-                            "anchor": fact_identity(current[0]),
-                            "components": components,
-                            "value": format(value, "f"),
-                            "calculation": calculation,
-                            "note": note,
-                            "summary": entry["summary"],
-                            "statement": reference,
-                        }
-                    )
-                except (ValueError, ET.ParseError) as exc:
-                    issues.append(str(exc))
+        choices, issues = period_choices(task, evidence, calendar, exceptions)
         company = report["companies"].setdefault(
             task["ticker"], {"approved": 0, "unresolved": []}
         )
@@ -620,49 +681,7 @@ def review_cash_flow(fetch=False):
             counts["calculated" if choice["calculation"] else "reported"] += 1
             counts[choice.get("scope", "total")] += 1
         else:
-            issue = {
-                "observed_sha256": variants_fingerprint(task["variants"]),
-                "ticker": task["ticker"],
-                "fiscal_year": period.fiscal_year,
-                "period_start": str(start),
-                "period_end": str(end),
-                "reasons": sorted(set(issues))
-                or ["Missing or conflicting annual operating cash flows"],
-            }
-            references = {}
-            for cik, accession, _ in sorted(task["sources"]):
-                entry = evidence.get(cik + ":" + accession, {})
-                for reference in entry.values():
-                    if isinstance(reference, dict) and "url" in reference:
-                        references[reference["url"]] = reference
-            issue["evidence"] = sorted(
-                references.values(), key=lambda item: item["url"]
-            )
-            if issue["reasons"] == [
-                "Continuing-only operating cash flow cannot stand for the whole-company total"
-            ]:
-                issue["note"] = (
-                    "The latest report identifies continuing-only operating cash flow, but a separate discontinued operating component has not been established. Aggregate discontinued cash flow and discontinued net income cannot replace that component. The whole-company amount remains unverified; no zero is assumed."
-                )
-            else:
-                issue["note"] = "Source verification remains incomplete: " + "; ".join(
-                    issue["reasons"]
-                )
-            if task["ticker"] == "C":
-                for reference in issue["evidence"]:
-                    if not reference["url"].endswith(".htm"):
-                        continue
-                    parser = StatementRows()
-                    parser.feed(verify_reference(reference).read_text(encoding="utf-8"))
-                    text = " ".join(
-                        cell for row in parser.rows for cell in row["cells"]
-                    ).lower()
-                    if re.search(r"cash flows.{0,120}not material", text):
-                        issue["note"] += (
-                            " Citigroup describes discontinued cash flows as not material without disclosing the operating amount."
-                        )
-                        issue["scope_disclosure"] = reference
-                        break
+            issue = unresolved_issue(task, evidence, issues)
             policy["unresolved"][key] = issue
             company["unresolved"].append(issue)
     report["totals"] = {
