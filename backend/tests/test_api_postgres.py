@@ -83,7 +83,7 @@ class MigratedPostgres:
         """The migrated schema with no rows, so each test starts as on SQLite."""
         from sqlalchemy import text
 
-        from app.database import Base
+        from app.models.base import Base
 
         tables = ", ".join(table.name for table in Base.metadata.sorted_tables)
         with self.postgres.begin() as connection:

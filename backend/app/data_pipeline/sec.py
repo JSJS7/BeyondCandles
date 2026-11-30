@@ -10,6 +10,9 @@ from typing import cast
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from sqlalchemy import bindparam, select
+from sqlalchemy.dialects.postgresql import insert
+
 from app.annual_financials import ANNUAL_REPORT_FORMS
 from app.automatic_metrics import (
     AUTOMATIC_METRICS,
@@ -19,6 +22,7 @@ from app.automatic_metrics import (
 )
 from app.data_pipeline.source_files import ROOT, read_json, sha256, write_json
 from app.data_pipeline.validation import number
+from app.models import Company, FinancialFact
 
 METRICS = {
     "revenue": (
@@ -507,9 +511,6 @@ def fact_differences(expected_facts, stored_rows):
 
 def verify_stored_facts(connection):
     """Fail unless the stored SEC facts equal those from the cache; return their count."""
-    from sqlalchemy import select
-
-    from app.models import Company, FinancialFact
 
     prepared = prepare_all_company_facts()
     companies = connection.execute(
@@ -554,11 +555,7 @@ def verify_stored_facts(connection):
 
 
 def import_sec():
-    from sqlalchemy import bindparam, select
-    from sqlalchemy.dialects.postgresql import insert
-
     from app.database import engine, lock_data_imports
-    from app.models import Company, FinancialFact
 
     from .metric_history import rebuild_history
     from .sec_history import history_eligible

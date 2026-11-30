@@ -1,16 +1,18 @@
-from collections.abc import Iterator
-from typing import ClassVar
+"""The connection to the local PostgreSQL database, from the settings in .env.
 
-from sqlalchemy import Table, create_engine, text
+The API always needs the database, so its modules import `get_connection` at the top.
+Pipeline commands import `engine` inside the function that opens the connection, for two
+reasons: commands that work without a database (audits and reviews of cached SEC files)
+then run without any settings, and tests can replace `engine` for the duration of a test.
+Tables and queries need only the models (app/models), which import nothing from here.
+"""
+
+from collections.abc import Iterator
+
+from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL, Connection
-from sqlalchemy.orm import DeclarativeBase
 
 from app.core.config import settings
-
-
-class Base(DeclarativeBase):
-    __table__: ClassVar[Table]
-
 
 database_url = URL.create(
     drivername="postgresql+psycopg",

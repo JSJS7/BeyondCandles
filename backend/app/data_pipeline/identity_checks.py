@@ -18,6 +18,8 @@ from collections import Counter, defaultdict
 from datetime import date
 from decimal import Decimal
 
+from sqlalchemy import bindparam, text
+
 from app.annual_financials import METRIC_NAMES
 from app.data_pipeline.source_files import ROOT, read_json, write_json
 
@@ -420,8 +422,6 @@ def separate_reviewed_flags(flags, reviews):
 
 def served_periods(connection):
     """The latest version of every ready cell, grouped by company and fiscal period."""
-    from sqlalchemy import bindparam, text
-
     rows = (
         connection.execute(
             text("""

@@ -1,7 +1,9 @@
 """Review exceptional parent-income definitions against cached SEC income statements."""
 
 import re
+import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
+from html import escape
 
 from app.data_pipeline.sec import extract_facts
 from app.data_pipeline.sec_cache import cached
@@ -64,8 +66,6 @@ def supporting_facts(body, base_facts):
 
 def position(html, tag, end, expected=None, allocation=False):
     """Match source value, date and scale even in joint statements with spanned footnotes."""
-    from html import escape
-
     from app.data_pipeline.sec_statements import (
         StatementRows,
         displayed_amount,
@@ -391,8 +391,6 @@ def mastercard_control(entry, period, variants):
 
 def cache_parent_controls(sources, evidence):
     """Cache only the extra Mastercard statements needed to confirm the parent column."""
-    import xml.etree.ElementTree as ET
-
     from .sec_catalogue import verify_reference
 
     for cik, accession in sorted(sources):
@@ -417,8 +415,6 @@ def cache_parent_controls(sources, evidence):
 
 def issuer_income_files(summary, cik):
     """Do not confuse a joint filer's parent statement with a subsidiary statement."""
-    import xml.etree.ElementTree as ET
-
     from .revenue import income_statement_files
 
     candidates = income_statement_files(summary)

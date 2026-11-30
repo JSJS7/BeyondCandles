@@ -20,7 +20,6 @@ from app.data_pipeline.source_files import (
     sha256,
     write_json,
 )
-from app.database import engine
 from app.eps_splits import (
     RULES_PATH,
     has_vendor_event,
@@ -309,6 +308,8 @@ def approve_eps_splits(approved_through):
     the approval without writing. Evidence, price continuity and the reported split
     controls are verified first, as in review_eps_splits.
     """
+    from app.database import engine
+
     policy = split_rules()
     verify_evidence(policy)
     closes = vendor_closes({action["ticker"] for action in policy["actions"]})
@@ -384,6 +385,8 @@ def approve_eps_splits(approved_through):
 
 def review_eps_splits():
     """Check every selected EPS against approval; return counts, leaving PostgreSQL untouched."""
+    from app.database import engine
+
     policy = split_rules()
     evidence_count = verify_evidence(policy)
     closes = vendor_closes({action["ticker"] for action in policy["actions"]})

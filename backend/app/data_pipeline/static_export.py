@@ -17,7 +17,10 @@ import shutil
 import time
 from datetime import datetime, timezone
 
+from sqlalchemy import select
+
 from app.data_pipeline.source_files import ROOT, write_json
+from app.models import DailyPrice
 
 EXPORT_DIR = ROOT / "frontend/public/data"
 MANIFEST_NAME = "manifest.json"
@@ -211,9 +214,6 @@ def stale_fingerprints(manifest, verification):
 
 def session_dates(connection):
     """The sessions of the screener's window: the days with prices from its first date on."""
-    from sqlalchemy import select
-
-    from app.models import DailyPrice
     from app.screener import EARLIEST_VALUATION_DATE, LATEST_VALUATION_DATE
 
     query = (

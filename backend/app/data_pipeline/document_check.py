@@ -23,6 +23,8 @@ from decimal import Decimal, InvalidOperation
 from html import unescape
 from html.parser import HTMLParser
 
+from sqlalchemy import bindparam, text
+
 from app.annual_financials import METRIC_NAMES
 from app.automatic_metrics import COVER_SHARE_METRIC, largest_tolerated_difference
 from app.data_pipeline.sec import fetch
@@ -215,14 +217,14 @@ class HtmlTables(HTMLParser):
 def clean_row(row):
     """Drop layout cells; a closing bracket in its own cell joins the previous number."""
     cells = []
-    for text in row:
-        text = text.replace("\xa0", " ").replace("​", "").strip()
-        if text in SKIPPED_CELLS:
+    for raw_cell in row:
+        cell = raw_cell.replace("\xa0", " ").replace("​", "").strip()
+        if cell in SKIPPED_CELLS:
             continue
-        if text.startswith(")") and cells:
+        if cell.startswith(")") and cells:
             cells[-1] += ")"
             continue
-        cells.append(text)
+        cells.append(cell)
     return cells
 
 
@@ -823,8 +825,6 @@ def tolerance_entry(task, document_value):
 
 def automatic_tasks(connection):
     """Every automatic version with what its check needs; a zero has no row to find."""
-    from sqlalchemy import text
-
     revenue_of_period = {
         (row.company_id, row.period_end): row.value
         for row in connection.execute(
@@ -1011,8 +1011,6 @@ def fetch_extract(cik, accession, form):
 
 def version_tasks(connection):
     """Every served version with what its check needs; newest filings are not preferred."""
-    from sqlalchemy import bindparam, text
-
     rows = (
         connection.execute(
             text("""

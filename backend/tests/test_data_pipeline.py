@@ -136,8 +136,8 @@ class VerifyDbPriceTests(unittest.TestCase):
         from sqlalchemy.pool import StaticPool
 
         from app.data_pipeline.verification import verify_db
-        from app.database import Base
         from app.models import Company, DailyPrice
+        from app.models.base import Base
 
         database = create_engine("sqlite://", poolclass=StaticPool)
         Base.metadata.create_all(database)

@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
+from sqlalchemy import bindparam, text
+
 from app.data_pipeline.identity_checks import separate_reviewed_flags
 from app.data_pipeline.source_files import ROOT, read_json, write_json
 from app.growth import year_before
@@ -182,8 +184,6 @@ def all_flags(cells_by_ticker):
 
 def stored_versions(connection):
     """{ticker: {(start, end): {metric: [Version]}}} from every stored version."""
-    from sqlalchemy import bindparam, text
-
     rows = connection.execute(
         text("""
         SELECT co.ticker, v.period_start, v.period_end, v.metric, v.known_from,

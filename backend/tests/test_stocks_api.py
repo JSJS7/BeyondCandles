@@ -13,9 +13,10 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.pool import StaticPool
 
 from app.annual_financials import annual_periods
-from app.database import Base, get_connection
+from app.database import get_connection
 from app.main import app
 from app.models import Company, DailyPrice, FinancialFact
+from app.models.base import Base
 from app.schemas.stock import decimal_string
 from app.stocks import find_company
 

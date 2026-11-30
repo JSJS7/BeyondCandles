@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
-from app.database import Base, get_connection
+from app.database import get_connection
 from app.fiscal_periods import fiscal_rules
 from app.growth import (
     ReportYears,
@@ -21,6 +21,7 @@ from app.growth import (
 )
 from app.main import app
 from app.models import AnnualMetricVersion, Company, DailyPrice, FinancialFact
+from app.models.base import Base
 from app.ratios import ExchangeableUnits
 from app.screener import get_screener
 

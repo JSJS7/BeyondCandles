@@ -5,6 +5,8 @@ import hashlib
 import json
 from decimal import Decimal
 
+from sqlalchemy import inspect, text
+
 from app.data_pipeline.prices import validate_prices
 from app.data_pipeline.source_files import ROOT
 from app.data_pipeline.validation import FIELDS
@@ -36,8 +38,6 @@ def rows_fingerprint(rows):
 
 
 def inspect_db():
-    from sqlalchemy import inspect, text
-
     from app.database import engine
 
     with engine.connect() as connection:
@@ -53,8 +53,6 @@ def inspect_db():
 
 
 def verify_db():
-    from sqlalchemy import text
-
     from app.annual_financials import METRIC_NAMES
     from app.data_pipeline.metric_history import (
         current_cell_statuses,

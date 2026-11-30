@@ -625,7 +625,7 @@ class EpsSplitApprovalTests(unittest.TestCase):
                 patch(f"{module}.verify_evidence"),
                 patch(f"{module}.vendor_closes"),
                 patch(f"{module}.verify_price_continuity", return_value={}),
-                patch(f"{module}.engine"),
+                patch("app.database.engine"),
                 patch(
                     f"{module}.stored_companies",
                     return_value=[{"id": 1, "ticker": "AAPL"}],

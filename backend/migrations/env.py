@@ -4,7 +4,8 @@ from alembic import context
 
 # Register all tables before Alembic inspects metadata.
 import app.models  # noqa: F401
-from app.database import Base, database_url, engine
+from app.database import database_url, engine
+from app.models.base import Base
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.

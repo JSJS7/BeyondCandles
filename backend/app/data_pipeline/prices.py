@@ -2,8 +2,12 @@
 
 import csv
 
+from sqlalchemy import select, text
+from sqlalchemy.dialects.postgresql import insert
+
 from app.data_pipeline.source_files import MANIFEST, read_json
 from app.data_pipeline.validation import FIELDS
+from app.models import Company
 
 
 def validate_prices():
@@ -21,11 +25,8 @@ def validate_prices():
 def import_prices():
     """Insert verified prices atomically; conflicting stored values require explicit replacement."""
     output, companies, summary = validate_prices()
-    from sqlalchemy import select, text
-    from sqlalchemy.dialects.postgresql import insert
 
     from app.database import engine, lock_data_imports
-    from app.models import Company
 
     with engine.begin() as connection:
         lock_data_imports(connection)

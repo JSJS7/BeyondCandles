@@ -1,5 +1,7 @@
 """Apply reviewed corporate-action corrections to the frozen Kaggle snapshot."""
 
+import csv
+from datetime import date, timedelta
 from decimal import Decimal, localcontext
 
 from app.data_pipeline.source_files import ROOT, read_json
@@ -310,8 +312,6 @@ def scan_adjustment_factors(rows):
 
 def find_dividend_coverage_gap(statistics, body, period_end):
     """Screen common per-share cash facts, excluding aggregate subsidiary dividends."""
-    from datetime import date, timedelta
-
     recent_from = (date.fromisoformat(period_end) - timedelta(days=183)).isoformat()
     if statistics["last_adjustment"] and statistics["last_adjustment"] >= recent_from:
         return None
@@ -396,8 +396,6 @@ def separate_reviewed_gaps(gaps, reviewed):
 
 def audit_prices(fetch=False):
     """Screen all 200 prepared histories against cached SEC dividends and a second source."""
-    import csv
-
     from app.eps_splits import split_rules
 
     from .dividend_audit import audit_dividends, reported_dividends
