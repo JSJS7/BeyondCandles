@@ -27,6 +27,7 @@ from app.data_pipeline.sec_history import (
 from app.data_pipeline.sec_statements import DocumentText, StatementRows
 from app.data_pipeline.source_files import SELECTION, read_json, sha256, write_json
 from app.fiscal_periods import RULES_PATH, period_key
+from app.issuers import DEERE_CIK
 
 COVER_INDEX = CACHE / "fiscal-evidence-index.json"
 
@@ -387,8 +388,8 @@ def reviewed_aliases(policy, evidence):
     ]
     result = {}
     for old_start, old_end, start, end, year in aliases:
-        old_key = period_key("0000315189", old_start, old_end)
-        key = period_key("0000315189", start, end)
+        old_key = period_key(DEERE_CIK, old_start, old_end)
+        key = period_key(DEERE_CIK, start, end)
         if (
             policy["periods"].get(old_key, {}).get("fiscal_year") != year
             or policy["periods"].get(key, {}).get("fiscal_year") != year

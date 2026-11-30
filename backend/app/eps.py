@@ -2,6 +2,7 @@
 
 from app.fact_identity import fact_identity, variants_fingerprint
 from app.fiscal_periods import period_key
+from app.issuers import BERKSHIRE_HATHAWAY_CIK
 from app.policy_files import DATA_DIRECTORY, load_policy
 from app.schemas.stock import AnnualMetric
 
@@ -64,7 +65,7 @@ def select_eps(variants, start, end, rules=None):
         if basis not in ("basic", "diluted"):
             return result
         if basis == "basic" and (
-            matching[0].source_cik != "0001067983"
+            matching[0].source_cik != BERKSHIRE_HATHAWAY_CIK
             or matching[0].tag != BASIC_TAG
             or any(
                 variant.tag in (DILUTED_TAG, COMBINED_TAG, UNIT_TAG)

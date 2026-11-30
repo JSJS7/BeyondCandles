@@ -43,6 +43,7 @@ from app.eps import (
 from app.fact_identity import fact_identity, variants_fingerprint
 from app.fiscal_periods import canonical_period, fiscal_rules, period_key
 from app.growth import EPS_REPORT_COLUMN_METRIC
+from app.issuers import AXON_CIK, BERKSHIRE_HATHAWAY_CIK, KKR_CIK
 from app.revenue import revenue_rules
 
 EVIDENCE_INDEX = CACHE / "eps-evidence-index.json"
@@ -50,32 +51,41 @@ FACTS_INDEX = CACHE / "eps-facts-index.json"
 TAGS = (DILUTED_TAG, COMBINED_TAG, CONTINUING_TAG, UNIT_TAG, BASIC_TAG)
 # These are identities of the selected security, not a preference for a numeric EPS value.
 CLASS_MEMBERS = {
+    # GOOGL
     "0001652044": {
         "us-gaap:CommonClassAMember",
         "goog:CommonClassAandCommonClassBMember",
     },
-    "0001403161": {"us-gaap:CommonClassAMember"},
+    "0001403161": {"us-gaap:CommonClassAMember"},  # V
+    # KKR
     "0001404912": {
         "us-gaap:CommonStockMember",
         "us-gaap:CommonUnitsMember",
         "us-gaap:CommonClassAMember",
     },
-    "0001067983": {"brka:EquivalentClassBMember"},
+    "0001067983": {"brka:EquivalentClassBMember"},  # BRK-B
 }
 CLASS_LABELS = {
+    # GOOGL
     "0001652044": {
         "Class A and Class B Common Stock",
         "Class A Common Stock",
         # The 10-Ks for 2015 and 2016 name the same member with this label.
         "Common Class A and Common Class B",
     },
-    "0001403161": {"Class A common stock", "Class A Common Stock"},
-    "0001404912": {"Common Stock", "Common Units", "Class A Common Stock"},
-    "0001067983": {"Equivalent Class B [Member]"},
+    "0001403161": {"Class A common stock", "Class A Common Stock"},  # V
+    "0001404912": {"Common Stock", "Common Units", "Class A Common Stock"},  # KKR
+    "0001067983": {"Equivalent Class B [Member]"},  # BRK-B
 }
 # Reviewed issuers whose face statements sometimes use a continuing concept for a net EPS row.
 # A period is approved only after matching its net-income heading and original numeric fact.
-NET_ROW_ALIASES = {"0000006281", "0000004962", "0001163165", "0000831259", "0000865752"}
+NET_ROW_ALIASES = {
+    "0000006281",  # ADI
+    "0000004962",  # AXP
+    "0001163165",  # COP
+    "0000831259",  # FCX
+    "0000865752",  # MNST
+}
 # Reviewed periods whose only diluted EPS row carries a continuing-operations label and
 # concept while the company had no discontinued operations: net income equals income
 # from continuing operations in the original statement, so the row is the net EPS. The
@@ -140,7 +150,7 @@ def instance_eps(body, cik, metadata, *, reviewed_revision=False):
         # This approval cannot transfer to another issuer, filing, column or period.
         revision_context = (
             reviewed_revision
-            and cik == "0001069183"
+            and cik == AXON_CIK
             and metadata["accession"] == "0001069183-24-000061"
             and metadata["filed"] == date(2024, 11, 8)
             and metadata["form"] == "10-Q"
@@ -159,7 +169,7 @@ def instance_eps(body, cik, metadata, *, reviewed_revision=False):
             if (members[0].text or "").strip() not in CLASS_MEMBERS.get(cik, set()):
                 continue
         elif cik in CLASS_MEMBERS and not (
-            cik == "0001404912"
+            cik == KKR_CIK
             and context.findtext(XBRLI + "period/" + XBRLI + "endDate", "9999")
             <= "2018-06-30"
         ):
@@ -256,7 +266,7 @@ def eps_position(html, cik, end, class_labels=None):
     parser.feed(html)
     headers = []
     candidates = []
-    active = cik not in CLASS_LABELS or cik == "0001404912"
+    active = cik not in CLASS_LABELS or cik == KKR_CIK
     section = ""
     eps_rows = []
     has_net_income = False
@@ -330,7 +340,7 @@ def eps_position(html, cik, end, class_labels=None):
         ):
             continue
         both = "basic" in full_label and "diluted" in full_label
-        if tag == BASIC_TAG and not both and cik != "0001067983":
+        if tag == BASIC_TAG and not both and cik != BERKSHIRE_HATHAWAY_CIK:
             continue
         fragments = []
         for source_row in headers + [row]:
@@ -550,7 +560,7 @@ AXON_REVISION_KEY = "0001069183:2021-01-01:2021-12-31"
 
 def review_axon_revision(facts, evidence, fetch=False):
     """Reproduce the revised full-year EPS from its original note and exact XBRL context."""
-    cik, accession = "0001069183", "0001069183-24-000061"
+    cik, accession = AXON_CIK, "0001069183-24-000061"
     source_key = cik + ":" + accession
     entry = evidence.setdefault(source_key, {})
     base = f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{accession.replace('-', '')}/"

@@ -18,7 +18,9 @@ DEFINITION = (
     "Equity attributable to the parent's owners, including preferred equity "
     "and excluding noncontrolling interests."
 )
+# Issuer and period end -> the predecessor issuer whose fact may stand in for them.
 HISTORY_FALLBACKS = {
+    # Disney's FY2017 balance, reported by its predecessor (TWDC Enterprises 18 Corp.).
     ("0001744489", "2017-09-30"): "0001001039",
 }
 

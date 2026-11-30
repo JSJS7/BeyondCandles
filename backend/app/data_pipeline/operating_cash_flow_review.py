@@ -32,6 +32,7 @@ from app.data_pipeline.source_files import (
 from app.exact_sums import exact_sum
 from app.fact_identity import fact_identity, period_issuer, variants_fingerprint
 from app.fiscal_periods import canonical_period, fiscal_rules, period_key
+from app.issuers import CITIGROUP_CIK, MARRIOTT_CIK, SOUTHERN_COMPANY_CIK
 from app.operating_cash_flow import (
     CONTINUING_TAG,
     DISCONTINUED_CASH_TAG,
@@ -71,7 +72,7 @@ def cash_flow_files(summary, cik):
         filename = report.findtext("HtmlFileName") or ""
         if not re.fullmatch(r"R\d+[.]htm", filename):
             continue
-        if cik == "0000092122" and " - southern" in name:
+        if cik == SOUTHERN_COMPANY_CIK and " - southern" in name:
             return [filename]
         candidates.append(filename)
         if normalized_label(name) in (
@@ -86,7 +87,7 @@ def cash_flow_files(summary, cik):
 def evidence_files(summary, cik):
     """Fetch face statements, the Marriott restatement and Citi scope disclosures."""
     files = cash_flow_files(summary, cik)
-    if cik == "0001048286":
+    if cik == MARRIOTT_CIK:
         for report in ET.fromstring(summary).iter("Report"):
             name = (report.findtext("ShortName") or "").lower()
             filename = report.findtext("HtmlFileName") or ""
@@ -95,7 +96,7 @@ def evidence_files(summary, cik):
                 and re.fullmatch(r"R\d+[.]htm", filename)
             ):
                 files.append(filename)
-    if cik == "0000831001":
+    if cik == CITIGROUP_CIK:
         for report in ET.fromstring(summary).iter("Report"):
             name = (report.findtext("ShortName") or "").lower()
             filename = report.findtext("HtmlFileName") or ""
@@ -562,7 +563,7 @@ def review_cash_flow(fetch=False):
                 verify_reference(entry["summary"]).read_bytes(), cik
             )
             if (
-                cik == "0001048286"
+                cik == MARRIOTT_CIK
                 and accession == "0001628280-19-002337"
                 and str(end) == "2016-12-31"
             ):

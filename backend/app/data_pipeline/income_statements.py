@@ -14,6 +14,7 @@ from time import sleep
 
 from app.data_pipeline.sec_cache import CACHE, RequestGate, verify_reference
 from app.data_pipeline.source_files import write_json
+from app.issuers import SOUTHERN_COMPANY_CIK
 
 EVIDENCE_INDEX = CACHE / "revenue-evidence-index.json"
 
@@ -143,15 +144,15 @@ def issuer_income_files(summary, cik):
     """Do not confuse a joint filer's parent statement with a subsidiary statement."""
     candidates = income_statement_files(summary)
     names = {
-        "0000004904": {"consolidated statements of income"},
-        "0001032208": {"consolidated statements of operations"},
-        "0000092122": {"consolidated statements of income - southern"},
+        "0000004904": {"consolidated statements of income"},  # AEP
+        "0001032208": {"consolidated statements of operations"},  # SRE
+        SOUTHERN_COMPANY_CIK: {"consolidated statements of income - southern"},
     }
     if cik not in names:
         return candidates
     reports = list(ET.fromstring(summary).iter("Report"))
     allowed = names[cik]
-    if cik == "0000092122" and not any(
+    if cik == SOUTHERN_COMPANY_CIK and not any(
         (r.findtext("ShortName") or "").lower() in allowed for r in reports
     ):
         allowed = {"consolidated statements of income"}

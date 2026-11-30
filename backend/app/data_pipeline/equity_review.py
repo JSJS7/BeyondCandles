@@ -52,8 +52,10 @@ PARENT_TAGS = ("StockholdersEquity", "PartnersCapital")
 GROUP_TAG = "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"
 # These precise historical facts are not whole-equity balances. All originals remain stored.
 REJECTED_FACTS = {
+    # ADP
     ("0000008670", "2018-06-30", "0000008670-21-000027", GROUP_TAG): "-679800000",
     ("0000008670", "2019-06-30", "0000008670-21-000027", GROUP_TAG): "-257300000",
+    # ALL
     ("0000899051", "2020-12-31", "0000899051-24-000013", GROUP_TAG): "-298000000",
 }
 

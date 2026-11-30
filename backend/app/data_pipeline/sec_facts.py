@@ -53,11 +53,12 @@ METRICS = {
 # Additional revenue facts are limited to reviewed issuers, not treated as
 # universal revenue synonyms (advisory fees are only a component for many firms).
 REVENUE_SOURCE_TAGS = {
-    "0000072971": ("InterestIncomeExpenseNet", "NoninterestIncome"),
-    "0000036104": ("InterestIncomeExpenseNet", "NoninterestIncome"),
-    "0000927628": ("InterestIncomeExpenseNet", "NoninterestIncome"),
-    "0000092230": ("InterestIncomeExpenseNet", "NoninterestIncome"),
-    "0001404912": ("InvestmentAdvisoryFees",),
+    # Banks: net interest income plus noninterest income.
+    "0000072971": ("InterestIncomeExpenseNet", "NoninterestIncome"),  # WFC
+    "0000036104": ("InterestIncomeExpenseNet", "NoninterestIncome"),  # USB
+    "0000927628": ("InterestIncomeExpenseNet", "NoninterestIncome"),  # COF
+    "0000092230": ("InterestIncomeExpenseNet", "NoninterestIncome"),  # TFC
+    "0001404912": ("InvestmentAdvisoryFees",),  # KKR
     # Nasdaq tags its revenues less transaction-based expenses as GrossProfit (M51).
     "0001120193": ("GrossProfit",),
     # Philip Morris: excise taxes, deducted from FY2015-FY2017 revenues that its filings

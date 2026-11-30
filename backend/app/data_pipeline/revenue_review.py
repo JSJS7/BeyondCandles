@@ -19,6 +19,7 @@ from app.data_pipeline.sec_cache import (
     verify_reference,
 )
 from app.data_pipeline.sec_catalogue import identifiers, load_all_sec
+from app.data_pipeline.sec_facts import REVENUE_SOURCE_TAGS
 from app.data_pipeline.sec_history import HISTORY_INDEX, prepare_company_facts
 from app.data_pipeline.sec_statements import (
     matches_rendered_value,
@@ -93,12 +94,10 @@ def review_jobs(facts):
 
 
 BANK_COMPONENTS = ("InterestIncomeExpenseNet", "NoninterestIncome")
+# The banks: issuers whose reviewed revenue sources are exactly the two components.
 BANK_CIKS = {
-    "0000072971",
-    "0000036104",
-    "0000927628",
-    "0000092230",
-}  # WFC, USB, COF, TFC
+    cik for cik, tags in REVENUE_SOURCE_TAGS.items() if tags == BANK_COMPONENTS
+}
 
 
 def revenue_evidence_jobs(issuers, history_index):

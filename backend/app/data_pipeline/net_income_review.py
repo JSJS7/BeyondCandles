@@ -26,6 +26,7 @@ from app.data_pipeline.sec_statements import (
 from app.data_pipeline.source_files import SELECTION, read_json, sha256, write_json
 from app.exact_sums import exact_weighted_sum
 from app.fiscal_periods import canonical_period, fiscal_rules
+from app.issuers import FREEPORT_MCMORAN_CIK, MASTERCARD_CIK, PNC_CIK
 from app.net_income import PARENT_TAG, RULES_PATH
 from app.schemas.stock import FilingValue
 
@@ -167,7 +168,7 @@ def verify_exception(html, current, end, parent_control=False):
             raise ValueError(f"Source fact does not match the rendered {tag} position")
         return fact
 
-    pnc = bool(current) and current[0].source_cik == "0000713676"
+    pnc = bool(current) and current[0].source_cik == PNC_CIK
     group_alias = "IncomeLossFromContinuingOperationsIncludingPortionAttributableToNoncontrollingInterest"
     if "ProfitLoss" in present or (pnc and group_alias in present):
         if "ProfitLoss" in present:
@@ -242,7 +243,7 @@ def verify_exception(html, current, end, parent_control=False):
                 "Calculated from one income statement: deduct separately reported noncontrolling income "
                 "and subsidiary preferred dividends, before the parent's own preferred-shareholder adjustments."
             )
-            if current[0].source_cik == "0000831259" and any(
+            if current[0].source_cik == FREEPORT_MCMORAN_CIK and any(
                 fact.value != 0
                 for fact in by_tag["PreferredStockDividendsAndOtherAdjustments"]
             ):
@@ -392,7 +393,7 @@ def mastercard_control(entry, period, variants):
 def cache_parent_controls(sources, evidence):
     """Cache only the extra Mastercard statements needed to confirm the parent column."""
     for cik, accession in sorted(sources):
-        if cik != "0001141391":
+        if cik != MASTERCARD_CIK:
             continue
         entry = evidence[cik + ":" + accession]
         reports = ET.fromstring(verify_reference(entry["summary"]).read_bytes())
@@ -489,7 +490,7 @@ def review_net_income(fetch=False):
                     try:
                         parent_control = current[
                             0
-                        ].source_cik == "0001141391" and mastercard_control(
+                        ].source_cik == MASTERCARD_CIK and mastercard_control(
                             entry, period, current
                         )
                         selected, coefficients, calculation, note = verify_exception(
