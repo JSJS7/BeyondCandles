@@ -51,9 +51,6 @@
   font-size: var(--bc-text-body);
   text-decoration: none;
   cursor: pointer;
-  transition:
-    background 0.15s ease,
-    color 0.15s ease;
 }
 
 .nav-item:hover {
@@ -73,10 +70,4 @@
   width: 18px;
   font-size: var(--bc-text-large);
   opacity: 0.9;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .nav-item {
-    transition: none;
-  }
 }
