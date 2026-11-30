@@ -2,12 +2,12 @@
 
 import re
 from collections import Counter, defaultdict
-from decimal import Decimal
 
 from app.data_pipeline.sec import extract_facts
 from app.data_pipeline.sec_cache import cached
 from app.data_pipeline.source_files import SELECTION, read_json, sha256, write_json
-from app.net_income import PARENT_TAG, RULES_PATH, calculated_value
+from app.exact_sums import exact_weighted_sum
+from app.net_income import PARENT_TAG, RULES_PATH
 
 COMMON_TAG = "NetIncomeLossAvailableToCommonStockholdersBasic"
 NCI_TAGS = (
@@ -537,12 +537,13 @@ def review_net_income(fetch=False):
                             period.period_end,
                             parent_control,
                         )
-                        value = calculated_value(
-                            [
-                                (v.value, Decimal(c))
-                                for v, c in zip(selected, coefficients, strict=True)
-                            ]
-                        )
+                        terms = [
+                            (source.value, coefficient)
+                            for source, coefficient in zip(
+                                selected, coefficients, strict=True
+                            )
+                        ]
+                        value = exact_weighted_sum(terms)
                         choices.append(
                             {
                                 "filed": str(selected[0].filed),

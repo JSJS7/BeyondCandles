@@ -21,7 +21,8 @@ from app.data_pipeline.net_income import (
     supporting_facts,
     verify_exception,
 )
-from app.net_income import calculated_value, select_net_income
+from app.exact_sums import exact_weighted_sum
+from app.net_income import select_net_income
 from app.schemas.stock import FilingValue
 
 START = date(2020, 1, 1)
@@ -158,7 +159,7 @@ class NetIncomeSelectionTests(unittest.TestCase):
 
     def test_precise_arithmetic_and_original_dates_survive(self):
         """Retain all stored decimal digits and leave original source dictionaries untouched."""
-        result = calculated_value(
+        result = exact_weighted_sum(
             [
                 (Decimal("1234567890123456789012345678.1234567890"), Decimal(1)),
                 (Decimal("0.0000000001"), Decimal(-1)),
@@ -189,7 +190,7 @@ class NetIncomeEvidenceTests(unittest.TestCase):
             value(tag=MINORITY_TAG, value=Decimal("20000000")),
         ]
         selected, coefficients, _, _ = verify_exception(html, variants, END)
-        result = calculated_value(
+        result = exact_weighted_sum(
             [
                 (fact.value, Decimal(coefficient))
                 for fact, coefficient in zip(selected, coefficients, strict=True)
@@ -229,7 +230,7 @@ class NetIncomeEvidenceTests(unittest.TestCase):
             ),
         ]
         selected, coefficients, _, _ = verify_exception(html, variants, END)
-        result = calculated_value(
+        result = exact_weighted_sum(
             [
                 (fact.value, Decimal(coefficient))
                 for fact, coefficient in zip(selected, coefficients, strict=True)
@@ -270,7 +271,7 @@ class NetIncomeEvidenceTests(unittest.TestCase):
         selected, coefficients, _, note = verify_exception(
             statement(rows), variants, END
         )
-        result = calculated_value(
+        result = exact_weighted_sum(
             [
                 (fact.value, Decimal(coefficient))
                 for fact, coefficient in zip(selected, coefficients, strict=True)

@@ -8,11 +8,10 @@ A filing missing from SEC companyfacts is handled the same way, from its origina
 """
 
 from datetime import date
-from pathlib import Path
 
-from app.policy_files import load_policy
+from app.policy_files import DATA_DIRECTORY, load_policy
 
-TIMELINE_RULES_PATH = Path(__file__).resolve().parents[2] / "data/timeline-rules.json"
+TIMELINE_RULES_PATH = DATA_DIRECTORY / "timeline-rules.json"
 BOUND_FIELDS = ("filed_from", "filed_to", "period_end_from", "period_end_to")
 
 

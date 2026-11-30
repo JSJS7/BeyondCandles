@@ -33,6 +33,7 @@ from app.growth import (
 )
 from app.models import AnnualMetricVersion, Company, DailyPrice, FinancialFact
 from app.price_share_basis import (
+    distribution_spin_offs,
     price_comparable_to_period,
     share_basis_price,
     spin_offs_after_period,
@@ -271,9 +272,11 @@ def rounded(value):
     return None if value is None else value.quantize(RATIO_PRECISION)
 
 
-def period_spin_offs(ticker, period_end, session, split_policy):
+def period_spin_offs(ticker, period_end, session, rules):
     """Spin-offs that the price of the session excludes and the period includes."""
-    events = spin_offs_after_period(ticker, period_end, session, split_policy)
+    events = spin_offs_after_period(
+        ticker, period_end, session, rules.split_policy, rules.spin_off_distributions
+    )
     result = []
     for event_date, fraction in events:
         separated_fraction = Decimal(fraction.numerator) / Decimal(fraction.denominator)
@@ -294,6 +297,7 @@ class RatioRules:
     units_by_period: dict
     subsidiary_preferred: dict
     without_preferred_shares: set
+    spin_off_distributions: dict
 
 
 def load_ratio_rules():
@@ -304,6 +308,7 @@ def load_ratio_rules():
         units_by_period=exchangeable_units(split_policy),
         subsidiary_preferred=subsidiary_preferred_periods(),
         without_preferred_shares=periods_without_preferred_shares(),
+        spin_off_distributions=distribution_spin_offs(),
     )
 
 
@@ -335,7 +340,7 @@ def valued_period(ticker, company_id, period, periods, close, reports, rules):
     # Without a price there are no price ratios for a spin-off to distort.
     spin_offs = []
     if price is not None:
-        spin_offs = period_spin_offs(ticker, period[1], session, rules.split_policy)
+        spin_offs = period_spin_offs(ticker, period[1], session, rules)
 
     units = rules.units_by_period.get((ticker, period[1]))
     participating = ticker in rules.participating

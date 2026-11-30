@@ -8,6 +8,46 @@ from datetime import date
 import psycopg
 from sqlalchemy.exc import SQLAlchemyError
 
+# Every command, in the order of the help text.
+COMMANDS = (
+    "fetch-prices",
+    "prepare-prices",
+    "replace-prices",
+    "restore-prices",
+    "validate-prices",
+    "import-prices",
+    "audit-prices",
+    "fetch-sec",
+    "resolve-sec",
+    "audit-sec",
+    "audit-sec-history",
+    "review-revenue",
+    "review-net-income",
+    "review-eps",
+    "review-eps-splits",
+    "approve-eps-splits",
+    "review-equity",
+    "review-operating-cash-flow",
+    "review-sec-periods",
+    "review-versions",
+    "review-preferred-equity",
+    "review-sic-codes",
+    "import-sec",
+    "build-history",
+    "check-documents",
+    "check-automatic",
+    "control-documents",
+    "check-identities",
+    "check-invariants",
+    "check-ratios",
+    "save-screener-grid",
+    "compare-screener-grid",
+    "save-backtest",
+    "export-static",
+    "inspect-db",
+    "verify-db",
+)
+
 # Commands that only read sources and publish JSON files, so a --check run can hold
 # their writes and compare them with the files on disk.
 CHECKABLE_COMMANDS = (
@@ -170,58 +210,21 @@ def run_command(args):
         from .verification import inspect_db
 
         result = inspect_db()
-    else:
+    elif args.command == "verify-db":
         from .verification import verify_db
 
         result = verify_db()
+    else:
+        # A command listed in COMMANDS without a branch here must not run another one.
+        raise ValueError(f"Command has no implementation: {args.command}")
     return result
 
 
-def main():
+def argument_parser():
     parser = argparse.ArgumentParser(
         description="BeyondCandles reproducible data preparation"
     )
-    parser.add_argument(
-        "command",
-        choices=(
-            "fetch-prices",
-            "prepare-prices",
-            "replace-prices",
-            "restore-prices",
-            "validate-prices",
-            "import-prices",
-            "audit-prices",
-            "fetch-sec",
-            "resolve-sec",
-            "audit-sec",
-            "audit-sec-history",
-            "review-revenue",
-            "review-net-income",
-            "review-eps",
-            "review-eps-splits",
-            "approve-eps-splits",
-            "review-equity",
-            "review-operating-cash-flow",
-            "review-sec-periods",
-            "review-versions",
-            "review-preferred-equity",
-            "review-sic-codes",
-            "import-sec",
-            "build-history",
-            "check-documents",
-            "check-automatic",
-            "control-documents",
-            "check-identities",
-            "check-invariants",
-            "check-ratios",
-            "save-screener-grid",
-            "compare-screener-grid",
-            "save-backtest",
-            "export-static",
-            "inspect-db",
-            "verify-db",
-        ),
-    )
+    parser.add_argument("command", choices=COMMANDS)
     parser.add_argument(
         "--fetch",
         action="store_true",
@@ -262,7 +265,11 @@ def main():
             "before a deploy)"
         ),
     )
-    args = parser.parse_args()
+    return parser
+
+
+def check_arguments(parser, args):
+    """Stop with a usage error when the options do not fit the command."""
     # export-static compares its own files; the other commands hold their JSON writes.
     checkable = (*CHECKABLE_COMMANDS, "export-static")
     if args.check and args.command not in checkable:
@@ -274,6 +281,62 @@ def main():
     if args.command == "approve-eps-splits" and args.approved_through is None:
         parser.error("approve-eps-splits requires --approved-through YYYY-MM-DD")
 
+
+def command_summary(command, result):
+    """The part of a command's result printed on the console."""
+    if command == "import-sec":
+        companies = result["companies"].values()
+        facts = sum(company["facts"] for company in companies)
+        inserted = sum(company["inserted"] for company in companies)
+        return {
+            "status": "completed",
+            "companies": len(result["companies"]),
+            "facts": facts,
+            "inserted": inserted,
+            "unchanged": facts - inserted,
+            "history_updated": sum(company["history_updated"] for company in companies),
+            "metric_versions": result["history"]["versions"],
+            "metric_history_fingerprint": result["history"]["fingerprint"],
+        }
+    if command in ("audit-sec", "audit-sec-history", "review-revenue"):
+        summary = {
+            "status": result["status"],
+            "companies": len(result["companies"]),
+            "reports": "data/processed/",
+        }
+        if command == "review-revenue":
+            summary["approved_periods"] = result["totals"]["approved_periods"]
+            summary["unresolved_cases"] = result["totals"]["issues"]
+        return summary
+    if command == "review-equity":
+        summary = {key: value for key, value in result.items() if key != "issues"}
+        summary["report"] = "data/processed/sec-equity-report.json"
+        return summary
+    return dict(result)
+
+
+def exit_code(command, result, comparison):
+    """0 when the command succeeded and, with --check, published nothing new; else 1."""
+    if comparison is not None:
+        # A check compares published files; a known gap is recorded in them, so
+        # an unchanged gap passes and a new or changed one is a changed file.
+        # needs_review still fails: some commands report it without writing a
+        # file (review-eps-splits never writes; review-sec-periods stops first).
+        if comparison["changed"] or result.get("status") == "needs_review":
+            return 1
+        return 0
+    if result.get("status") in ("needs_review", "completed_with_gaps"):
+        return 1
+    if command == "export-static" and result.get("status") == "changed":
+        return 1
+    return 0
+
+
+def main():
+    parser = argument_parser()
+    args = parser.parse_args()
+    check_arguments(parser, args)
+
     try:
         comparison = None
         if args.check and args.command != "export-static":
@@ -284,59 +347,11 @@ def main():
         else:
             result = run_command(args)
 
-        if args.command == "import-sec":
-            companies = result["companies"].values()
-            facts = sum(company["facts"] for company in companies)
-            inserted = sum(company["inserted"] for company in companies)
-            output = {
-                "status": "completed",
-                "companies": len(result["companies"]),
-                "facts": facts,
-                "inserted": inserted,
-                "unchanged": facts - inserted,
-                "history_updated": sum(
-                    company["history_updated"] for company in companies
-                ),
-                "metric_versions": result["history"]["versions"],
-                "metric_history_fingerprint": result["history"]["fingerprint"],
-            }
-        elif args.command in (
-            "audit-sec",
-            "audit-sec-history",
-            "review-revenue",
-        ):
-            output = {
-                "status": result["status"],
-                "companies": len(result["companies"]),
-                "reports": "data/processed/",
-            }
-            if args.command == "review-revenue":
-                output["approved_periods"] = result["totals"]["approved_periods"]
-                output["unresolved_cases"] = result["totals"]["issues"]
-        elif args.command == "review-equity":
-            output = {key: value for key, value in result.items() if key != "issues"}
-            output["report"] = "data/processed/sec-equity-report.json"
-        else:
-            output = dict(result)
+        summary = command_summary(args.command, result)
         if comparison is not None:
-            output["check"] = comparison
-        formatted_result = json.dumps(output, indent=2, default=str)
-
-        print(formatted_result)
-
-        if comparison is not None:
-            # A check compares published files; a known gap is recorded in them, so
-            # an unchanged gap passes and a new or changed one is a changed file.
-            # needs_review still fails: some commands report it without writing a
-            # file (review-eps-splits never writes; review-sec-periods stops first).
-            if comparison["changed"] or result.get("status") == "needs_review":
-                return 1
-            return 0
-        if result.get("status") in ("needs_review", "completed_with_gaps"):
-            return 1
-        if args.command == "export-static" and result.get("status") == "changed":
-            return 1
-        return 0
+            summary["check"] = comparison
+        print(json.dumps(summary, indent=2, default=str))
+        return exit_code(args.command, result, comparison)
     except (ValueError, OSError) as exc:
         print(f"Data preparation failed: {exc}", file=sys.stderr)
         return 1

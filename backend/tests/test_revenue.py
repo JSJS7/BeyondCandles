@@ -334,18 +334,6 @@ class RevenueSelectionTests(unittest.TestCase):
         result = select_revenue(variants, self.start, self.end, rules, facts=facts)
         self.assertEqual(result.status, "needs_review")
 
-    def test_complementary_amounts_keep_database_decimal_precision(self):
-        """Adding revenue components must not round digits beyond Decimal's default precision."""
-        from app.revenue import sum_reported_values
-
-        facts = [
-            {"value": Decimal("9876543210987654321098765.1234567890")},
-            {"value": Decimal("1000.0000000001")},
-        ]
-        self.assertEqual(
-            sum_reported_values(facts), Decimal("9876543210987654321099765.1234567891")
-        )
-
     def test_bank_formula_rejects_mixed_versions_missing_parts_and_same_day_conflicts(
         self,
     ):

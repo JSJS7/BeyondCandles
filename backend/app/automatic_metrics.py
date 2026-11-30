@@ -10,31 +10,21 @@ never create a period of their own.
 from collections import defaultdict
 from datetime import date
 from decimal import Decimal, localcontext
-from pathlib import Path
 
 from app.annual_financials import ANNUAL_REPORT_FORMS, QUARTERLY_REPORT_FORMS
-from app.eps_splits import share_count_ratio
+from app.eps_splits import share_count_ratio, splits_after
+from app.exact_sums import exact_sum
 from app.fiscal_periods import canonical_period
 from app.metric_history import MetricVersion
-from app.policy_files import load_policy
-from app.schemas.stock import AnnualMetric, EpsShareBasis, EpsSplit, FilingValue
+from app.policy_files import DATA_DIRECTORY, load_policy
+from app.schemas.stock import AnnualMetric, EpsShareBasis, FilingValue
 from app.timeline import as_known_then, timeline_rules
 
-SCALE_CORRECTIONS_PATH = (
-    Path(__file__).resolve().parents[2] / "data/share-scale-corrections.json"
-)
-OPERATING_INCOME_EXCLUSIONS_PATH = (
-    Path(__file__).resolve().parents[2] / "data/operating-income-exclusions.json"
-)
-LEASED_EQUIPMENT_PATH = (
-    Path(__file__).resolve().parents[2] / "data/capex-leased-equipment.json"
-)
-VALUE_CORRECTIONS_PATH = (
-    Path(__file__).resolve().parents[2] / "data/automatic-value-corrections.json"
-)
-PREFERRED_EQUITY_VALUES_PATH = (
-    Path(__file__).resolve().parents[2] / "data/preferred-equity-values.json"
-)
+SCALE_CORRECTIONS_PATH = DATA_DIRECTORY / "share-scale-corrections.json"
+OPERATING_INCOME_EXCLUSIONS_PATH = DATA_DIRECTORY / "operating-income-exclusions.json"
+LEASED_EQUIPMENT_PATH = DATA_DIRECTORY / "capex-leased-equipment.json"
+VALUE_CORRECTIONS_PATH = DATA_DIRECTORY / "automatic-value-corrections.json"
+PREFERRED_EQUITY_VALUES_PATH = DATA_DIRECTORY / "preferred-equity-values.json"
 CONFIRMED_AUTOMATIC = "automatic"
 # Capex is the purchase of property, plant and equipment, then a wider productive-assets
 # line. The main tags hold the whole line.
@@ -262,14 +252,6 @@ def latest_of_tag(facts, tag):
     return max(reported, key=lambda fact: (fact["filed"], fact["accession"]))
 
 
-def select_by_tag_order(facts, metric):
-    for tag in AUTOMATIC_METRICS[metric]:
-        selected = latest_of_tag(facts, tag)
-        if selected is not None:
-            return selected
-    return None
-
-
 def same_report_fact(facts, reported, tag):
     """The fact of this tag in the report of another fact, or None."""
     for fact in facts:
@@ -491,12 +473,7 @@ def largest_tolerated_difference(metric, value, revenue):
 
 def normalized_shares(fact, ticker, split_policy):
     """Put a share count on the current basis, as EPS: splits after the filing apply."""
-    pending = [
-        EpsSplit.model_validate(action)
-        for action in split_policy["actions"]
-        if action["ticker"] == ticker
-        and fact["filed"] < date.fromisoformat(action["date"])
-    ]
+    pending = splits_after(split_policy, ticker, fact["filed"])
     ratio = share_count_ratio(pending)
     if ratio == 1:
         return fact["value"], None
@@ -588,9 +565,7 @@ def cell_metric(metric, fact, ticker, split_policy):
 
 def summed_cell_metric(parts):
     """A cell added up from lines of one report."""
-    with localcontext() as context:
-        context.prec = 50
-        value = sum((part["value"] for part in parts), Decimal(0))
+    value = exact_sum(part["value"] for part in parts)
     tags = [part["tag"] for part in parts]
     if LEASED_EQUIPMENT_TAG in tags:
         how = (
@@ -812,7 +787,7 @@ def automatic_versions(
                 elif metric == "discontinued_income":
                     selected = select_discontinued_income(known)
                 else:
-                    selected = select_by_tag_order(known, metric)
+                    selected = first_of_tags(known, AUTOMATIC_METRICS[metric])
                 if selected is None:
                     continue
                 if summed_parts is not None and len(summed_parts) > 1:

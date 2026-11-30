@@ -346,7 +346,8 @@ class EpsSplitTests(unittest.TestCase):
                 load_rules.cache_clear()
                 with (
                     self.subTest(change=change),
-                    patch("app.eps_splits.DATA", root),
+                    patch("app.eps_splits.MANIFEST_PATH", root / "manifest.json"),
+                    patch("app.eps_splits.CATALOGUE_PATH", root / "companies-200.json"),
                     patch("app.eps_splits.RULES_PATH", path),
                     self.assertRaises(ValueError),
                 ):
@@ -382,7 +383,8 @@ class EpsSplitTests(unittest.TestCase):
                 path.write_text(json.dumps(document))
                 load_rules.cache_clear()
                 with (
-                    patch("app.eps_splits.DATA", root),
+                    patch("app.eps_splits.MANIFEST_PATH", root / "manifest.json"),
+                    patch("app.eps_splits.CATALOGUE_PATH", root / "companies-200.json"),
                     patch("app.eps_splits.RULES_PATH", path),
                 ):
                     return split_rules()

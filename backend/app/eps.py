@@ -1,12 +1,11 @@
 """Select reported net EPS, retaining its basis, exact source and share-class approvals."""
 
-from pathlib import Path
-
 from app.fact_identity import fact_identity, variants_fingerprint
-from app.policy_files import load_policy
+from app.fiscal_periods import period_key
+from app.policy_files import DATA_DIRECTORY, load_policy
 from app.schemas.stock import AnnualMetric
 
-RULES_PATH = Path(__file__).resolve().parents[2] / "data/eps-rules.json"
+RULES_PATH = DATA_DIRECTORY / "eps-rules.json"
 DILUTED_TAG = "EarningsPerShareDiluted"
 COMBINED_TAG = "EarningsPerShareBasicAndDiluted"
 BASIC_TAG = "EarningsPerShareBasic"
@@ -45,7 +44,7 @@ def select_eps(variants, start, end, rules=None):
         )
         return result
     rules = eps_rules() if rules is None else rules
-    key = f"{next(iter(issuers))}:{start}:{end}"
+    key = period_key(next(iter(issuers)), start, end)
     rule = rules.get(key)
     basis = "diluted"
     if rule:

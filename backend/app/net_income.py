@@ -1,27 +1,19 @@
 """Select net income attributable to the parent, preserving other reported definitions."""
 
-from decimal import Decimal, localcontext
-from pathlib import Path
+from decimal import Decimal
 
-from app.policy_files import load_policy
+from app.exact_sums import exact_weighted_sum
+from app.fiscal_periods import period_key
+from app.policy_files import DATA_DIRECTORY, load_policy
 from app.schemas.stock import AnnualMetric
 
-RULES_PATH = Path(__file__).resolve().parents[2] / "data/net-income-rules.json"
+RULES_PATH = DATA_DIRECTORY / "net-income-rules.json"
 PARENT_TAG = "NetIncomeLoss"
 DEFINITION = "Net income attributable to the parent, before preferred-shareholder and other per-share adjustments."
 
 
 def net_income_rules():
     return load_policy(RULES_PATH, "net-income")["periods"]
-
-
-def calculated_value(components):
-    """Keep database precision, including a negative loss attributable to other owners."""
-    with localcontext() as context:
-        context.prec = 50
-        return sum(
-            (value * coefficient for value, coefficient in components), Decimal(0)
-        )
 
 
 def select_net_income(variants, start, end, rules=None):
@@ -63,7 +55,7 @@ def select_net_income(variants, start, end, rules=None):
         )
         return review
     rules = net_income_rules() if rules is None else rules
-    key = f"{variants[0].source_cik}:{start}:{end}"
+    key = period_key(variants[0].source_cik, start, end)
     rule = rules.get(key)
     if not rule or str(latest_date) != rule["filed"]:
         return review
@@ -84,7 +76,7 @@ def select_net_income(variants, start, end, rules=None):
             return review
         selected.append(source[0])
         components.append((source[0].value, Decimal(component["coefficient"])))
-    value = calculated_value(components)
+    value = exact_weighted_sum(components)
     if value != Decimal(rule["value"]):
         return review
     return AnnualMetric(

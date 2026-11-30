@@ -5,11 +5,9 @@ defined as companies with a SIC code from 6000 to 6999 (DEC-33). The file is wri
 `review-sic-codes` from the cached SEC submissions files.
 """
 
-from pathlib import Path
+from app.policy_files import DATA_DIRECTORY, load_policy
 
-from app.policy_files import load_policy
-
-SIC_CODES_PATH = Path(__file__).resolve().parents[2] / "data/sic-codes.json"
+SIC_CODES_PATH = DATA_DIRECTORY / "sic-codes.json"
 # One-digit SIC code 6: banks, insurers, brokers, real estate investment trusts and
 # health insurers (UNH, CI, ELV), as in Ball et al. (2016) and Novy-Marx (2013).
 FINANCIAL_SIC_FIRST = 6000

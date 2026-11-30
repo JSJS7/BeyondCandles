@@ -7,14 +7,21 @@ from app.fiscal_periods import canonical_period
 from app.schemas.stock import FilingValue
 
 
+def exact_number_text(value):
+    """A decimal as text without trailing zeros, so 6.90 and 6.9 have one form."""
+    if value == 0:
+        return "0"
+    number = format(value, "f")
+    if "." in number:
+        number = number.rstrip("0").rstrip(".")
+    return number
+
+
 def fact_identity(value):
     """Use source dates and exact decimals, independently of JSON number formatting."""
     fact = FilingValue.model_validate(value)
     record = fact.model_dump(mode="json", exclude_none=True)
-    number = format(fact.value, "f")
-    if "." in number:
-        number = number.rstrip("0").rstrip(".")
-    record["value"] = "0" if fact.value == 0 else number
+    record["value"] = exact_number_text(fact.value)
     return record
 
 

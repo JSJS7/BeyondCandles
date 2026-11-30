@@ -40,7 +40,7 @@ from app.eps import (
     UNIT_TAG,
 )
 from app.fact_identity import fact_identity, variants_fingerprint
-from app.fiscal_periods import canonical_period, fiscal_rules
+from app.fiscal_periods import canonical_period, fiscal_rules, period_key
 from app.growth import EPS_REPORT_COLUMN_METRIC
 
 EVIDENCE_INDEX = CACHE / "eps-evidence-index.json"
@@ -699,7 +699,7 @@ def review_eps(fetch=False):
             if len(ciks) != 1:
                 raise ValueError(f"EPS issuer overlap: {ticker}:{end}")
             cik = next(iter(ciks))
-            key = f"{cik}:{start}:{end}"
+            key = period_key(cik, start, end)
             if (
                 cell.status == "ready"
                 and key not in existing

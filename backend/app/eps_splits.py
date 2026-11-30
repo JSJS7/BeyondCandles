@@ -7,13 +7,15 @@ from datetime import date
 from decimal import Decimal, localcontext
 from fractions import Fraction
 from functools import lru_cache
-from pathlib import Path
 
-from app.fact_identity import fact_identity
+from app.fact_identity import exact_number_text, fact_identity
+from app.policy_files import DATA_DIRECTORY
 from app.schemas.stock import EpsShareBasis, EpsSplit
 
-DATA = Path(__file__).resolve().parents[2] / "data"
-RULES_PATH = DATA / "eps-split-rules.json"
+RULES_PATH = DATA_DIRECTORY / "eps-split-rules.json"
+# The approvals hold for one price snapshot and one company catalogue.
+MANIFEST_PATH = DATA_DIRECTORY / "manifest.json"
+CATALOGUE_PATH = DATA_DIRECTORY / "companies-200.json"
 LATEST_VIEW_NOTE = "This is a latest-source view, not point-in-time data."
 logger = logging.getLogger(__name__)
 
@@ -31,11 +33,9 @@ def sources_fingerprint(periods):
             for key in ("statement_url", "statement_label", "statement_column"):
                 identity.pop(key, None)
             facts.append(identity)
-        number = format(metric.value, "f") if metric.value is not None else None
-        if number is not None and "." in number:
-            number = number.rstrip("0").rstrip(".")
-        if metric.value == 0:
-            number = "0"
+        number = None
+        if metric.value is not None:
+            number = exact_number_text(metric.value)
         sources.append(
             {
                 "start": str(period.period_start),
@@ -100,10 +100,8 @@ def has_vendor_event(action):
 @lru_cache(maxsize=1)
 def load_rules(stamps):
     document = json.loads(RULES_PATH.read_text(encoding="utf-8"))
-    manifest = json.loads((DATA / "manifest.json").read_text(encoding="utf-8"))
-    selection_hash = hashlib.sha256(
-        (DATA / "companies-200.json").read_bytes()
-    ).hexdigest()
+    manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    selection_hash = hashlib.sha256(CATALOGUE_PATH.read_bytes()).hexdigest()
     if document["version"] != 1:
         raise ValueError("Unsupported EPS split policy version")
     if (
@@ -142,8 +140,21 @@ def load_rules(stamps):
 
 
 def split_rules():
-    paths = (RULES_PATH, DATA / "manifest.json", DATA / "companies-200.json")
+    paths = (RULES_PATH, MANIFEST_PATH, CATALOGUE_PATH)
     return load_rules(tuple(path.stat().st_mtime_ns for path in paths))
+
+
+def splits_after(policy, ticker, filed):
+    """The ticker's reviewed share-count changes dated after a filing.
+
+    A per-share value or share count filed earlier is still on the basis before them;
+    changes on or before the filing date are already reflected in it.
+    """
+    return [
+        EpsSplit.model_validate(action)
+        for action in policy["actions"]
+        if action["ticker"] == ticker and filed < date.fromisoformat(action["date"])
+    ]
 
 
 def share_count_ratio(actions):
@@ -212,12 +223,7 @@ def apply_share_basis(metric, ticker, policy, view_note):
     reflected in the reported value.
     """
     source = metric.selected_sources[0]
-    pending = [
-        EpsSplit.model_validate(action)
-        for action in policy["actions"]
-        if action["ticker"] == ticker
-        and source.filed < date.fromisoformat(action["date"])
-    ]
+    pending = splits_after(policy, ticker, source.filed)
     ratio = share_count_ratio(pending)
     reported = metric.value
     metric.value = adjusted_eps(reported, ratio)

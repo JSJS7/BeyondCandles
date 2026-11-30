@@ -26,12 +26,8 @@ from app.data_pipeline.source_files import (
     sha256,
     write_json,
 )
-from app.revenue import (
-    RULES_PATH,
-    period_key,
-    sum_reported_values,
-    weighted_reported_values,
-)
+from app.exact_sums import exact_sum, exact_weighted_sum
+from app.revenue import RULES_PATH, period_key
 
 from .revenue_facts import (
     SUPPLEMENT_INDEX,
@@ -262,7 +258,7 @@ def verified_bank_total(html, end_date, group, period):
         "label": "GAAP net interest income plus noninterest income",
         "components": list(BANK_COMPONENTS),
     }, {
-        "value": sum_reported_values(selected),
+        "value": exact_sum(fact["value"] for fact in selected),
         "component_values": {fact["tag"]: str(fact["value"]) for fact in selected},
     }
 
@@ -310,9 +306,10 @@ def verified_net_of_excise_total(html, end_date, group, period):
                 "Revenue and excise taxes do not match the same annual statement"
             )
         selected.append(matches[0])
-    value = weighted_reported_values(
-        [(fact, NET_OF_EXCISE_COMPONENTS[fact["tag"]]) for fact in selected]
-    )
+    terms = [
+        (fact["value"], NET_OF_EXCISE_COMPONENTS[fact["tag"]]) for fact in selected
+    ]
+    value = exact_weighted_sum(terms)
     return {
         "taxonomy": "us-gaap",
         "tag": None,

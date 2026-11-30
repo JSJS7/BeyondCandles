@@ -1,19 +1,19 @@
 """Select verified operating cash flow and retain its economic scope."""
 
-from decimal import Decimal, localcontext
-from pathlib import Path
+from decimal import Decimal
 
+from app.exact_sums import exact_sum
 from app.fact_identity import (
     add_selected_sources,
     fact_identity,
     period_issuer,
     variants_fingerprint,
 )
-from app.fiscal_periods import canonical_period
-from app.policy_files import load_policy
+from app.fiscal_periods import canonical_period, period_key
+from app.policy_files import DATA_DIRECTORY, load_policy
 from app.schemas.stock import AnnualMetric, FilingValue
 
-RULES_PATH = Path(__file__).resolve().parents[2] / "data/operating-cash-flow-rules.json"
+RULES_PATH = DATA_DIRECTORY / "operating-cash-flow-rules.json"
 TOTAL_TAG = "NetCashProvidedByUsedInOperatingActivities"
 CONTINUING_TAG = "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"
 DISCONTINUED_CASH_TAG = "NetCashProvidedByUsedInDiscontinuedOperations"
@@ -35,7 +35,7 @@ def select_cash_flow(variants, start, end, *, facts, calendar, rules=None):
     """Require a reviewed snapshot and coherent reported sources; retain all definitions."""
     rules = cash_flow_rules() if rules is None else rules
     issuer = period_issuer(facts, start, end, calendar)
-    rule = rules.get(f"{issuer}:{start}:{end}")
+    rule = rules.get(period_key(issuer, start, end))
     result = AnnualMetric(
         status="needs_review" if variants else "not_available",
         variants=list(variants),
@@ -151,9 +151,7 @@ def select_cash_flow(variants, start, end, *, facts, calendar, rules=None):
             return result
     if len(selected) > 2:
         return result
-    with localcontext() as context:
-        context.prec = 50
-        value = sum((v.value for v in selected), Decimal(0))
+    value = exact_sum(source.value for source in selected)
     if value != Decimal(rule["value"]):
         return result
     if variants and selected[0].filed != max(v.filed for v in variants):

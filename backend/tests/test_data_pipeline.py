@@ -520,6 +520,37 @@ class CommandLineErrorTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             self.run_failing_command(TypeError("unexpected argument"))
 
+    def test_every_listed_command_has_its_own_branch(self):
+        """Each command the parser accepts is dispatched by name (N192).
+
+        The last branch used to be a bare else running verify-db, so a command added to
+        the list but not to run_command would have verified the database instead.
+        """
+        import ast
+        import inspect
+
+        from app.data_pipeline import __main__ as pipeline
+
+        tree = ast.parse(inspect.getsource(pipeline.run_command))
+        dispatched = {
+            node.comparators[0].value
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Compare)
+            and isinstance(node.left, ast.Attribute)
+            and node.left.attr == "command"
+        }
+
+        self.assertEqual(dispatched, set(pipeline.COMMANDS))
+
+    def test_command_without_a_branch_is_an_error(self):
+        """An unknown command stops with an error instead of running another one."""
+        from argparse import Namespace
+
+        from app.data_pipeline.__main__ import run_command
+
+        with self.assertRaisesRegex(ValueError, "no implementation"):
+            run_command(Namespace(command="not-a-command"))
+
 
 class CheckModeTests(unittest.TestCase):
     """--check holds every JSON write and compares it with the file on disk."""

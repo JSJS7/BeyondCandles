@@ -8,23 +8,15 @@ with an estimate, an industry average or an earlier year (project-principles.md,
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
-from pathlib import Path
 from typing import Literal
 
 from app.automatic_metrics import preferred_deduction
-from app.eps_splits import share_count_ratio
-from app.policy_files import load_policy
-from app.schemas.stock import EpsSplit
+from app.eps_splits import share_count_ratio, splits_after
+from app.policy_files import DATA_DIRECTORY, load_policy
 
-PARTICIPATING_PREFERRED_PATH = (
-    Path(__file__).resolve().parents[2] / "data/participating-preferred.json"
-)
-SUBSIDIARY_PREFERRED_PATH = (
-    Path(__file__).resolve().parents[2] / "data/subsidiary-preferred.json"
-)
-EXCHANGEABLE_UNITS_PATH = (
-    Path(__file__).resolve().parents[2] / "data/exchangeable-units.json"
-)
+PARTICIPATING_PREFERRED_PATH = DATA_DIRECTORY / "participating-preferred.json"
+SUBSIDIARY_PREFERRED_PATH = DATA_DIRECTORY / "subsidiary-preferred.json"
+EXCHANGEABLE_UNITS_PATH = DATA_DIRECTORY / "exchangeable-units.json"
 OUTSTANDING_SHARES = "outstanding"
 WEIGHTED_AVERAGE_SHARES = "weighted_average"
 CALCULATED_SHARES = "calculated"
@@ -151,13 +143,7 @@ def exchangeable_units(split_policy):
         ticker = company["ticker"]
         for entry in company["periods"]:
             filed = date.fromisoformat(entry["filed"])
-            pending = [
-                EpsSplit.model_validate(action)
-                for action in split_policy["actions"]
-                if action["ticker"] == ticker
-                and filed < date.fromisoformat(action["date"])
-            ]
-            ratio = share_count_ratio(pending)
+            ratio = share_count_ratio(splits_after(split_policy, ticker, filed))
             scale = Decimal(ratio.numerator) / Decimal(ratio.denominator)
             units = ExchangeableUnits(
                 outside_count=Decimal(entry["units_outside_share_count"]) * scale,

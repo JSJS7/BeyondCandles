@@ -1,14 +1,14 @@
 """Select reported total revenue using reviewed issuer/period mappings, never tag order."""
 
-from decimal import Decimal, localcontext
-from pathlib import Path
+from decimal import Decimal
 
+from app.exact_sums import exact_weighted_sum
 from app.fact_identity import add_selected_sources
 from app.fiscal_periods import period_key
-from app.policy_files import load_policy
+from app.policy_files import DATA_DIRECTORY, load_policy
 from app.schemas.stock import AnnualMetric, FilingValue
 
-RULES_PATH = Path(__file__).resolve().parents[2] / "data/revenue-rules.json"
+RULES_PATH = DATA_DIRECTORY / "revenue-rules.json"
 
 
 def revenue_rules():
@@ -74,26 +74,6 @@ def select_revenue(variants, start, end, rules=None, facts=None):
     )
 
 
-def sum_reported_values(facts):
-    """Preserve the full NUMERIC(38,10) precision when adding complementary facts."""
-    with localcontext() as context:
-        context.prec = 50
-        return sum((fact["value"] for fact in facts), Decimal(0))
-
-
-def weighted_reported_values(weighted_facts):
-    """Add (fact, coefficient) pairs with the full NUMERIC(38,10) precision."""
-    with localcontext() as context:
-        context.prec = 50
-        return sum(
-            (
-                fact["value"] * Decimal(coefficient)
-                for fact, coefficient in weighted_facts
-            ),
-            Decimal(0),
-        )
-
-
 BANK_CALCULATION = "Net interest income + noninterest income"
 BANK_NOTE = (
     "Calculated GAAP revenue from two complementary consolidated income-statement "
@@ -111,9 +91,8 @@ def calculated_revenue(variants, start, end, rule, facts):
     coefficients = rule.get("coefficients", {})
 
     def calculated_total(group):
-        return weighted_reported_values(
-            [(fact, coefficients.get(fact["tag"], 1)) for fact in group]
-        )
+        terms = [(fact["value"], coefficients.get(fact["tag"], 1)) for fact in group]
+        return exact_weighted_sum(terms)
 
     sources = {variant.source_cik for variant in variants}
     candidates = [

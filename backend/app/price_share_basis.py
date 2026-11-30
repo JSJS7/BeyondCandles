@@ -8,15 +8,12 @@ in the number of shares. Ratios of price to per-share values need both on one ba
 from datetime import date
 from decimal import Decimal, localcontext
 from fractions import Fraction
-from pathlib import Path
 
 from app.eps_splits import has_vendor_event, split_rules
-from app.policy_files import load_policy
+from app.policy_files import DATA_DIRECTORY, load_policy
 
 CONVERSION = "vendor_corporate_action_conversion_not_an_ordinary_share_split"
-DISTRIBUTIONS_PATH = (
-    Path(__file__).resolve().parents[2] / "data/spin-off-distributions.json"
-)
+DISTRIBUTIONS_PATH = DATA_DIRECTORY / "spin-off-distributions.json"
 
 # Through this date the vendor's JCI prices belong to Tyco International, the legal
 # predecessor of JCI plc, while the financials follow Johnson Controls Inc. Price and
@@ -123,15 +120,15 @@ def spin_offs(ticker, rules, distributions=None):
     return sorted(separations)
 
 
-def spin_offs_after_period(ticker, period_end, price_day, rules):
+def spin_offs_after_period(ticker, period_end, price_day, rules, distributions=None):
     """Spin-offs after the period end and on or before the price day.
 
     The price of that day no longer includes the separated business, while the period's
     financials still do, so price ratios join two different scopes until a report for a
-    period ending after the event is known.
+    period ending after the event is known. `distributions` as in `spin_offs`.
     """
     result = []
-    for event_day, separated_fraction in spin_offs(ticker, rules):
+    for event_day, separated_fraction in spin_offs(ticker, rules, distributions):
         if period_end < event_day <= price_day:
             result.append((event_day, separated_fraction))
     return result

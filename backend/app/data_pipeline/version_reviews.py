@@ -14,7 +14,7 @@ import re
 import xml.etree.ElementTree as ET
 from collections import Counter
 from datetime import datetime, timezone
-from decimal import ROUND_HALF_UP, Decimal, localcontext
+from decimal import ROUND_HALF_UP, Decimal
 
 from app.annual_financials import ANNUAL_REPORT_FORMS, annual_periods
 from app.data_pipeline import equity as equity_review
@@ -58,11 +58,12 @@ from app.eps import BASIC_TAG
 from app.eps import DEFINITION as EPS_DEFINITION
 from app.eps_splits import split_rules
 from app.equity import DEFINITION as EQUITY_DEFINITION
+from app.exact_sums import exact_sum, exact_weighted_sum
 from app.fact_identity import fact_identity, period_issuer
 from app.fiscal_periods import canonical_period, fiscal_rules
 from app.metric_history import VERSION_REVIEWS_PATH, company_versions, review_key
 from app.net_income import DEFINITION as NET_INCOME_DEFINITION
-from app.net_income import PARENT_TAG, calculated_value
+from app.net_income import PARENT_TAG
 from app.operating_cash_flow import DEFINITION as CASH_FLOW_DEFINITION
 from app.revenue import BANK_CALCULATION, period_key
 from app.schemas.stock import FilingValue
@@ -385,12 +386,11 @@ def review_revenue(task, evidence, end):
 
 
 def weighted_value(selected, coefficients):
-    return calculated_value(
-        [
-            (source.value, Decimal(coefficient))
-            for source, coefficient in zip(selected, coefficients, strict=True)
-        ]
-    )
+    terms = [
+        (source.value, coefficient)
+        for source, coefficient in zip(selected, coefficients, strict=True)
+    ]
+    return exact_weighted_sum(terms)
 
 
 def parent_row_or_reconciliation(html, parent, current, end):
@@ -824,12 +824,9 @@ def review_cash_flow(task, evidence, end):
         except (ValueError, ET.ParseError) as exc:
             issues.append(str(exc))
             continue
-        with localcontext() as context:
-            context.prec = 50
-            value = sum(
-                (Decimal(component["fact"]["value"]) for component in components),
-                Decimal(0),
-            )
+        value = exact_sum(
+            Decimal(component["fact"]["value"]) for component in components
+        )
         choices.append(
             {
                 "value": format(value, "f"),

@@ -3,7 +3,7 @@
 import re
 import xml.etree.ElementTree as ET
 from collections import Counter
-from decimal import Decimal, localcontext
+from decimal import Decimal
 from html import escape
 from time import sleep
 
@@ -30,8 +30,9 @@ from app.data_pipeline.source_files import (
     sha256,
     write_json,
 )
+from app.exact_sums import exact_sum
 from app.fact_identity import fact_identity, period_issuer, variants_fingerprint
-from app.fiscal_periods import canonical_period, fiscal_rules
+from app.fiscal_periods import canonical_period, fiscal_rules, period_key
 from app.operating_cash_flow import (
     CONTINUING_TAG,
     DISCONTINUED_CASH_TAG,
@@ -377,7 +378,7 @@ def resolve_reviewed_period(task, calendar, reference, positions, current, excep
     period = task["period"]
     start, end = period.period_start, period.period_end
     issuer = period_issuer(task["facts"], start, end, calendar)
-    case = exceptions.get(f"{issuer}:{start}:{end}")
+    case = exceptions.get(period_key(issuer, start, end))
     if not case or case["observed_sha256"] != variants_fingerprint(task["variants"]):
         return None
     expected = case["latest_statement"]
@@ -541,7 +542,7 @@ def review_cash_flow(fetch=False):
         period = task["period"]
         start, end = period.period_start, period.period_end
         issuer = period_issuer(task["facts"], start, end, calendar)
-        key = f"{issuer}:{start}:{end}"
+        key = period_key(issuer, start, end)
         choices, issues = [], []
         for cik, accession, _ in sorted(task["sources"]):
             entry = evidence.get(cik + ":" + accession, {})
@@ -596,12 +597,9 @@ def review_cash_flow(fetch=False):
                         source_component(position, current, current[0], reference)
                         for position in selected
                     ]
-                    with localcontext() as context:
-                        context.prec = 50
-                        value = sum(
-                            (Decimal(c["fact"]["value"]) for c in components),
-                            Decimal(0),
-                        )
+                    value = exact_sum(
+                        Decimal(component["fact"]["value"]) for component in components
+                    )
                     choices.append(
                         {
                             "observed_sha256": variants_fingerprint(task["variants"]),

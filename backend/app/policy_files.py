@@ -2,6 +2,10 @@
 
 import json
 from functools import lru_cache
+from pathlib import Path
+
+# The tracked rule files (data/ in the project root), the same for every reader.
+DATA_DIRECTORY = Path(__file__).resolve().parents[2] / "data"
 
 
 @lru_cache(maxsize=16)

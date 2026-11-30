@@ -15,10 +15,9 @@ until the next 10-K.
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal, localcontext
+from decimal import Decimal
 from fractions import Fraction
 from functools import partial
-from pathlib import Path
 
 from app.annual_financials import (
     ANNUAL_REPORT_FORMS,
@@ -31,14 +30,16 @@ from app.eps_splits import (
     normalize_eps,
     share_count_ratio,
     split_rules,
+    splits_after,
 )
+from app.exact_sums import exact_weighted_sum
 from app.fact_identity import add_selected_sources, fact_identity
 from app.fiscal_periods import canonical_period, fiscal_rules, period_metadata
-from app.policy_files import load_policy
-from app.schemas.stock import AnnualMetric, AnnualPeriod, EpsSplit, FilingValue
+from app.policy_files import DATA_DIRECTORY, load_policy
+from app.schemas.stock import AnnualMetric, AnnualPeriod, FilingValue
 from app.timeline import as_known_then, timeline_facts, timeline_rules
 
-VERSION_REVIEWS_PATH = Path(__file__).resolve().parents[2] / "data/version-reviews.json"
+VERSION_REVIEWS_PATH = DATA_DIRECTORY / "version-reviews.json"
 CONFIRMED_IDENTICAL = "identical"
 CONFIRMED_ROUNDING = "rounding"
 CONFIRMED_SPLIT = "split"
@@ -129,12 +130,7 @@ def differs_only_by_rounding(earlier, approved, per_share, earlier_scale=1, scal
 
 def split_scale(ticker, filed, *, policy):
     """Factor converting EPS filed on a date to the policy basis (later splits only)."""
-    pending = [
-        EpsSplit.model_validate(action)
-        for action in policy["actions"]
-        if action["ticker"] == ticker and filed < date.fromisoformat(action["date"])
-    ]
-    ratio = share_count_ratio(pending)
+    ratio = share_count_ratio(splits_after(policy, ticker, filed))
     inverse = Fraction(ratio.denominator, ratio.numerator)
     return Decimal(inverse.numerator) / Decimal(inverse.denominator)
 
@@ -248,7 +244,7 @@ def reviewed_metric(review, facts_by_key, report, eps_context):
     filing's original instance is pinned by the review itself.
     """
     sources = []
-    weighted = []
+    terms = []
     for component in review["components"]:
         source = FilingValue.model_validate(component["fact"])
         if source.filed > report.filed:
@@ -263,10 +259,8 @@ def reviewed_metric(review, facts_by_key, report, eps_context):
             if not any(fact_identity(fact) == component["fact"] for fact in stored):
                 return None
         sources.append(source)
-        weighted.append(source.value * Decimal(component["coefficient"]))
-    with localcontext() as context:
-        context.prec = 50
-        total = sum(weighted, Decimal(0))
+        terms.append((source.value, component["coefficient"]))
+    total = exact_weighted_sum(terms)
     if total != Decimal(review["value"]):
         return None
 

@@ -1,8 +1,8 @@
 """Select source-verified equity attributable to the parent's owners."""
 
-from decimal import Decimal, localcontext
-from pathlib import Path
+from decimal import Decimal
 
+from app.exact_sums import exact_weighted_sum
 from app.fact_identity import (
     add_selected_sources,
     fact_identity,
@@ -10,10 +10,10 @@ from app.fact_identity import (
     variants_fingerprint,
 )
 from app.fiscal_periods import canonical_period
-from app.policy_files import load_policy
+from app.policy_files import DATA_DIRECTORY, load_policy
 from app.schemas.stock import AnnualMetric, FilingValue
 
-RULES_PATH = Path(__file__).resolve().parents[2] / "data/equity-rules.json"
+RULES_PATH = DATA_DIRECTORY / "equity-rules.json"
 DEFINITION = (
     "Equity attributable to the parent's owners, including preferred equity "
     "and excluding noncontrolling interests."
@@ -119,9 +119,7 @@ def select_equity(variants, start, end, *, facts, calendar, rules=None):
         != 1
     ):
         return result
-    with localcontext() as context:
-        context.prec = 50
-        value = sum((amount * coefficient for amount, coefficient in terms), Decimal(0))
+    value = exact_weighted_sum(terms)
     if value != Decimal(rule["value"]):
         return result
     add_selected_sources(result.variants, selected)

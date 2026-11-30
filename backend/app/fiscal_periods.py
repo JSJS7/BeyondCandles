@@ -1,11 +1,10 @@
 """Read reviewed fiscal-year labels and exact, source-backed period aliases."""
 
 from datetime import date
-from pathlib import Path
 
-from app.policy_files import load_policy
+from app.policy_files import DATA_DIRECTORY, load_policy
 
-RULES_PATH = Path(__file__).resolve().parents[2] / "data/fiscal-periods.json"
+RULES_PATH = DATA_DIRECTORY / "fiscal-periods.json"
 
 
 def period_key(cik, start, end):
