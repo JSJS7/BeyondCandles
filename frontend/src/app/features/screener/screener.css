@@ -207,6 +207,11 @@
   outline-offset: -2px;
 }
 
+/* The rows of the previous date while the chosen one loads. */
+.table-scroll.stale {
+  opacity: 0.4;
+}
+
 /* Fixed layout: the widths come from the header cells, never from the values, so that sorting,
    sectors, criteria and search do not move the columns; only showing or hiding a column does. */
 .results-table {

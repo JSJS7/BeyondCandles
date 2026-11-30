@@ -180,11 +180,6 @@
     display: flex;
   }
 
-  /* 16 px keeps phones from zooming into the field when it gets the focus. */
-  .search-input {
-    font-size: var(--bc-text-large);
-  }
-
   .search-results {
     position: fixed;
     top: calc(var(--bc-topbar-height) + var(--bc-space-s));

@@ -241,8 +241,9 @@ export class Screener implements OnInit {
       .pipe(
         map((params) => parseScreenerQuery(params).date),
         distinctUntilChanged(),
-        // The old result disappears at once: it does not answer the new date.
-        tap(() => this.result.set(null)),
+        // The old result stays in place, faded and out of reach, while the new date loads
+        // (screener.html), so that the page neither jumps to the top nor flashes; the loading
+        // line above it names the new date, so it never reads as the answer to it (principle 3).
         switchMap((date) =>
           // Load once, then accept retries without overlapping requests.
           this.retryRequests.pipe(
@@ -392,7 +393,8 @@ export class Screener implements OnInit {
   /** The rows as shown, in the shown order, saved as a file by the browser. */
   downloadCsv(): void {
     const result = this.result();
-    if (!result) {
+    // While a new date loads, the rows shown belong to the old one.
+    if (!result || this.loadState().status === 'loading') {
       return;
     }
 
@@ -473,6 +475,8 @@ export class Screener implements OnInit {
         this.loadState.set({ status: 'ready' });
       }),
       catchError(() => {
+        // An old result kept while loading must not outlive a failure: it answers another date.
+        this.result.set(null);
         this.loadState.set({ status: 'error', message: 'Failed to load the screener.' });
         return EMPTY;
       }),

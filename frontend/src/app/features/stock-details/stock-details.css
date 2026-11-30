@@ -62,6 +62,13 @@
   background: var(--bc-subtle);
 }
 
+/* Keeps about the height of the chart with its controls and figures (price-chart.css), which the
+   price file, the largest of the company's files, brings last: otherwise the panels below,
+   already filled, would jump down when it arrives. */
+.price-loading {
+  min-height: 500px;
+}
+
 /* The source of the chart's prices (M64), below the chart. */
 .price-source {
   margin: var(--bc-space-s) 0 0;

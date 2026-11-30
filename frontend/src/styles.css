@@ -238,4 +238,11 @@ table {
   h1 {
     font-size: 30px;
   }
+
+  /* An iPhone zooms into a field with text under 16 px when it gets the focus. */
+  input,
+  select,
+  textarea {
+    font-size: var(--bc-text-large);
+  }
 }

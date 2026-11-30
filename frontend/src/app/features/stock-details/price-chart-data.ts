@@ -49,6 +49,32 @@ export function formatPrice(value: number): string {
   return Number.isFinite(value) ? priceFormatter.format(value) : 'Not available';
 }
 
+const wholeDollarFormatter = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+  maximumFractionDigits: 0,
+});
+
+// Tick values come from floating-point steps, such as 0.1 + 0.2.
+const WHOLE_NUMBER_TOLERANCE = 1e-9;
+
+function isWholeNumber(value: number): boolean {
+  return Math.abs(value - Math.round(value)) < WHOLE_NUMBER_TOLERANCE;
+}
+
+/**
+ * A label of the price axis: whole dollars when every level of the axis is a whole number
+ * ("$50"), cents otherwise, so that a narrow range ($150.00, $150.50) or a cheap share ($0.46)
+ * never shows two equal labels.
+ */
+export function formatAxisPrice(value: number, axisValues: number[]): string {
+  if (!Number.isFinite(value)) {
+    return '';
+  }
+  const allWhole = axisValues.every((axisValue) => isWholeNumber(axisValue));
+  return allWhole ? wholeDollarFormatter.format(value) : priceFormatter.format(value);
+}
+
 export function subtractMonths(date: string, months: number): string {
   const source = new Date(`${date}T00:00:00Z`);
   const target = new Date(Date.UTC(source.getUTCFullYear(), source.getUTCMonth() - months, 1));

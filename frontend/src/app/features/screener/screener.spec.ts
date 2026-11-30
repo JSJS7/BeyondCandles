@@ -495,14 +495,26 @@ describe('Screener page', () => {
     expect(header.querySelector('.visually-hidden')?.textContent).toBe('Operating margin');
   });
 
-  it('hides the old result at once when the date changes, until the new one arrives', async () => {
-    // Principle 3: an old result must not look like the answer to the new question.
+  it('keeps the old rows faded and out of reach while a new date loads', async () => {
+    // The rows stay, so that the page does not shrink, jump to the top and flash. Principle 3:
+    // they must not read as the answer to the new date, so the loading line names that date,
+    // the rows are inert (no clicks, hidden from screen readers) and the CSV waits.
     await open();
 
     await changeControl('#valuation-date', '2021-03-31');
 
-    expect(shownTickers()).toEqual([]);
-    expect(page().querySelector('[role="status"]')?.textContent).toContain('31 Mar 2021');
+    expect(shownTickers()).toEqual(['AAA', 'BBB', 'CCC']);
+    const tableArea = page().querySelector('.table-scroll');
+    expect(tableArea?.classList).toContain('stale');
+    expect(tableArea?.hasAttribute('inert')).toBe(true);
+    expect(page().querySelector('[role="status"]')?.textContent).toContain(
+      'Loading ratios for 31 Mar 2021',
+    );
+    expect(page().textContent).not.toContain('valued at');
+    const csvButton = [...page().querySelectorAll<HTMLButtonElement>('.action-button')].find(
+      (button) => button.textContent?.includes('Download CSV'),
+    );
+    expect(csvButton?.disabled).toBe(true);
     expect(TestBed.inject(Router).url).toContain('date=2021-03-31');
 
     const response: ScreenerResponse = {
@@ -513,6 +525,23 @@ describe('Screener page', () => {
     harness.detectChanges();
 
     expect(shownTickers()).toEqual(['NEW']);
+    expect(page().querySelector('.table-scroll')?.hasAttribute('inert')).toBe(false);
+  });
+
+  it('drops the old rows when the new date fails to load', async () => {
+    // The kept rows answer another date: after a failure nothing may stand in for the answer,
+    // neither the table nor its CSV.
+    await open();
+    await changeControl('#valuation-date', '2021-03-31');
+
+    screenerFile('2021-03-31').flush({}, { status: 503, statusText: 'Service Unavailable' });
+    harness.detectChanges();
+
+    expect(page().querySelector('[role="alert"]')?.textContent).toContain(
+      'Failed to load the screener.',
+    );
+    expect(shownTickers()).toEqual([]);
+    expect(page().querySelector('.results-toolbar')).toBeNull();
   });
 
   it('ignores the response of an earlier date when a later one was chosen', async () => {

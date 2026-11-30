@@ -1,5 +1,6 @@
 import { Price } from '../../models/stock';
 import {
+  formatAxisPrice,
   formatPeriodChange,
   formatPrice,
   periodChange,
@@ -91,5 +92,29 @@ describe('Price chart ranges and presentation', () => {
   it('formats USD and avoids a negative rounded zero', () => {
     expect(formatPrice(1234.5)).toBe('$1,234.50');
     expect(formatPeriodChange(-0.0001)).toBe('0.00%');
+  });
+
+  it('labels the price axis in whole dollars only when every level is whole', () => {
+    // Whole levels need no cents; levels between whole dollars keep them, otherwise $150.00
+    // and $150.50 would both read "$150", and a share near $0.50 would show "$0" twice.
+    const wideAxis = [0, 50, 100, 1500];
+    expect(wideAxis.map((value) => formatAxisPrice(value, wideAxis))).toEqual([
+      '$0',
+      '$50',
+      '$100',
+      '$1,500',
+    ]);
+
+    const narrowAxis = [150, 150.5, 151];
+    expect(narrowAxis.map((value) => formatAxisPrice(value, narrowAxis))).toEqual([
+      '$150.00',
+      '$150.50',
+      '$151.00',
+    ]);
+
+    const cheapShare = [0.44, 0.46, 0.48];
+    expect(formatAxisPrice(0.46, cheapShare)).toBe('$0.46');
+    // A floating-point step still counts as whole.
+    expect(formatAxisPrice(300, [0.1 + 0.2 - 0.3, 300])).toBe('$300');
   });
 });

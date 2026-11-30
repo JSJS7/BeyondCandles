@@ -52,7 +52,7 @@
         <p class="muted">{{ priceSeriesDescription }}</p>
       }
       @if (priceState.status === 'loading') {
-        <app-state-message kind="loading" text="Loading price history" />
+        <app-state-message class="price-loading" kind="loading" text="Loading price history" />
       } @else if (priceState.status === 'error') {
         <app-state-message kind="error" (retry)="retryPrices()" [text]="priceState.message" />
       } @else if (prices().length === 0) {

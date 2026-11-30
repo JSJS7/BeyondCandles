@@ -128,6 +128,9 @@
           class="search-input"
           type="search"
           autocomplete="off"
+          autocapitalize="off"
+          autocorrect="off"
+          spellcheck="false"
           placeholder="Search ticker or name"
           [value]="state().search"
           (input)="onSearchInput(searchBox.value)"
@@ -149,7 +152,7 @@
       <button
         type="button"
         class="action-button"
-        [disabled]="visibleRows().length === 0"
+        [disabled]="visibleRows().length === 0 || loadState().status === 'loading'"
         (click)="downloadCsv()"
       >
         Download CSV
@@ -158,10 +161,12 @@
   }
 
   @let loading = loadState();
-  @if (loading.status === 'loading') {
-    <app-state-message kind="loading" [framed]="true" [text]="loadingText()" />
-  } @else if (loading.status === 'error') {
+  @let reloading = loading.status === 'loading';
+  @if (loading.status === 'error') {
     <app-state-message kind="error" [framed]="true" (retry)="retry()" [text]="loading.message" />
+  } @else if (reloading && visibleRows().length === 0) {
+    <!-- The first load, or a new date after an empty result: nothing to keep in place. -->
+    <app-state-message kind="loading" [framed]="true" [text]="loadingText()" />
   } @else if (result() && totalCount() === 0) {
     <app-state-message
       kind="empty"
@@ -190,30 +195,39 @@
       </button></app-state-message
     >
   } @else if (result()) {
-    <div class="summary" role="status">
-      <p>
-        <strong>{{ visibleRows().length }}</strong> of {{ totalCount() }} companies{{
-          filtersActive() ? ' match' : ''
-        }}, valued at {{ valuationDateLabel() }}.
-        @if (earlierSessionLabel(); as session) {
-          No trading that day: prices from {{ session }}.
-        }
-      </p>
-      @if (missingCount() > 0) {
-        <p class="missing-count">
-          {{ missingCount() }} of {{ visibleRows().length }} have no {{ sortedColumnLabel() }} value
-          and are listed last.
+    @if (reloading) {
+      <!-- In place of the summary, so that the table below does not move. -->
+      <app-state-message class="summary" kind="loading" [text]="loadingText()" />
+    } @else {
+      <div class="summary" role="status">
+        <p>
+          <strong>{{ visibleRows().length }}</strong> of {{ totalCount() }} companies{{
+            filtersActive() ? ' match' : ''
+          }}, valued at {{ valuationDateLabel() }}.
+          @if (earlierSessionLabel(); as session) {
+            No trading that day: prices from {{ session }}.
+          }
         </p>
-      }
-    </div>
+        @if (missingCount() > 0) {
+          <p class="missing-count">
+            {{ missingCount() }} of {{ visibleRows().length }} have no
+            {{ sortedColumnLabel() }} value and are listed last.
+          </p>
+        }
+      </div>
+    }
 
     <p class="scroll-hint" aria-hidden="true">Scroll the table sideways to see all ratios.</p>
+    <!-- While a new date loads, the old rows are faded and out of reach, also of screen readers. -->
     <div
       class="table-scroll"
       appScrollMemory="results"
       tabindex="0"
       role="region"
       aria-label="Screener results"
+      [class.stale]="reloading"
+      [attr.inert]="reloading ? '' : null"
+      [attr.aria-busy]="reloading"
     >
       <table class="results-table">
         <caption class="visually-hidden">

@@ -138,6 +138,8 @@
   right: var(--bc-space-s);
   transform: translateY(-50%);
   color: var(--bc-muted);
+  /* The typeface of the number typed beside it, so that the two read as one value. */
+  font-family: var(--bc-font-sans);
   pointer-events: none;
 }
 

@@ -10,7 +10,7 @@ import {
 } from 'chart.js';
 import { Price } from '../../models/stock';
 import { formatDate } from '../../shared/date-format';
-import { formatPrice, yearlyTickIndexes } from './price-chart-data';
+import { formatAxisPrice, formatPrice, yearlyTickIndexes } from './price-chart-data';
 
 Chart.register(CategoryScale, LinearScale, LineController, LineElement, PointElement, Tooltip);
 export type PriceLineChart = Chart<'line', number[], string>;
@@ -134,7 +134,13 @@ export class PriceChartRenderer {
             grid: { color: color('border') },
           },
           y: {
-            ticks: { color: color('muted'), callback: (value) => formatPrice(Number(value)) },
+            ticks: {
+              color: color('muted'),
+              callback: (value, _index, ticks) => {
+                const axisValues = ticks.map((tick) => tick.value);
+                return formatAxisPrice(Number(value), axisValues);
+              },
+            },
             grid: { color: color('border') },
           },
         },
