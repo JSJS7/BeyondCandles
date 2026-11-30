@@ -716,6 +716,91 @@ def preferred_column_facts(entries, ticker):
     return facts
 
 
+def selected_on_day(metric, known, known_dividends, adds_leased_equipment):
+    """The fact that stands for a cell on one report day, and the lines that add up to it.
+
+    Returns (fact or None, parts or None). Capex and preferred dividends can add several
+    lines of one report; the first part then stands for the report. The preferred value
+    is tested against the dividends known on the same day (`known_dividends`).
+    """
+    if metric == "preferred_value":
+        dividend_parts = select_preferred_dividends(known_dividends)
+        dividends = None
+        if dividend_parts:
+            dividends = sum(part["value"] for part in dividend_parts)
+        return select_preferred_value(known, dividends), None
+    if metric == "capex":
+        parts = select_capex(known, adds_leased_equipment)
+        return (parts[0] if parts else None), parts
+    if metric == "preferred_dividends":
+        parts = select_preferred_dividends(known)
+        return (parts[0] if parts else None), parts
+    if metric == "discontinued_income":
+        return select_discontinued_income(known), None
+    return first_of_tags(known, AUTOMATIC_METRICS[metric]), None
+
+
+def automatic_cell_versions(
+    metric,
+    period,
+    cell_facts,
+    dividend_facts,
+    ticker,
+    split_policy,
+    adds_leased_equipment,
+):
+    """The versions of one automatic cell: one for each report day that changes it."""
+    start, end = period
+    # The value test depends on dividends, which may arrive in a later report.
+    report_dates = {fact["filed"] for fact in cell_facts}
+    if metric == "preferred_value":
+        report_dates |= {fact["filed"] for fact in dividend_facts}
+    versions = []
+    current = None
+    current_form = None
+    for report_date in sorted(report_dates):
+        known = [fact for fact in cell_facts if fact["filed"] <= report_date]
+        known_dividends = []
+        if metric == "preferred_value":
+            known_dividends = [
+                fact for fact in dividend_facts if fact["filed"] <= report_date
+            ]
+        selected, summed_parts = selected_on_day(
+            metric, known, known_dividends, adds_leased_equipment
+        )
+        if selected is None:
+            continue
+        if summed_parts is not None and len(summed_parts) > 1:
+            cell = summed_cell_metric(summed_parts)
+        else:
+            cell = cell_metric(metric, selected, ticker, split_policy)
+        # An annual report repeating a value first known from a 10-Q is
+        # recorded too: readers that prefer annual reports (W39) must see
+        # that the 10-K confirmed it, or they would fall back to an older value.
+        annual_confirms_quarterly = (
+            current_form in QUARTERLY_REPORT_FORMS
+            and selected["form"] in ANNUAL_REPORT_FORMS
+        )
+        repeated = current is not None and current == cell.value
+        if repeated and not annual_confirms_quarterly:
+            continue
+        current = cell.value
+        current_form = selected["form"]
+        versions.append(
+            MetricVersion(
+                period_start=start,
+                period_end=end,
+                metric=metric,
+                known_from=report_date,
+                accession=selected["accession"],
+                form=selected["form"],
+                confirmation=CONFIRMED_AUTOMATIC,
+                value=cell,
+            )
+        )
+    return versions
+
+
 def automatic_versions(
     ticker,
     facts,
@@ -750,72 +835,21 @@ def automatic_versions(
         leased_facts = [fact for fact in facts if fact["tag"] == LEASED_EQUIPMENT_TAG]
         if not leased_facts:
             raise ValueError(f"Leased equipment rule matches no fact: {ticker}")
-    for (start, end), period_facts in facts_by_cell(
-        facts, periods, period_rules
-    ).items():
+    for period, period_facts in facts_by_cell(facts, periods, period_rules).items():
+        dividend_facts = [
+            fact for fact in period_facts if fact["metric"] == "preferred_dividends"
+        ]
         for metric in AUTOMATIC_METRICS:
             cell_facts = [fact for fact in period_facts if fact["metric"] == metric]
-            dividend_facts = [
-                fact for fact in period_facts if fact["metric"] == "preferred_dividends"
-            ]
-            # The value test depends on dividends, which may arrive in a later report.
-            report_dates = {fact["filed"] for fact in cell_facts}
-            if metric == "preferred_value":
-                report_dates |= {fact["filed"] for fact in dividend_facts}
-            current = None
-            current_form = None
-            for report_date in sorted(report_dates):
-                known = [fact for fact in cell_facts if fact["filed"] <= report_date]
-                # The lines of one report that add up to the cell (capex, preferred
-                # dividends); the first one stands for the report.
-                summed_parts = None
-                if metric == "preferred_value":
-                    known_dividends = [
-                        fact for fact in dividend_facts if fact["filed"] <= report_date
-                    ]
-                    dividend_parts = select_preferred_dividends(known_dividends)
-                    dividends = None
-                    if dividend_parts:
-                        dividends = sum(part["value"] for part in dividend_parts)
-                    selected = select_preferred_value(known, dividends)
-                elif metric == "capex":
-                    summed_parts = select_capex(known, adds_leased_equipment)
-                    selected = summed_parts[0] if summed_parts else None
-                elif metric == "preferred_dividends":
-                    summed_parts = select_preferred_dividends(known)
-                    selected = summed_parts[0] if summed_parts else None
-                elif metric == "discontinued_income":
-                    selected = select_discontinued_income(known)
-                else:
-                    selected = first_of_tags(known, AUTOMATIC_METRICS[metric])
-                if selected is None:
-                    continue
-                if summed_parts is not None and len(summed_parts) > 1:
-                    cell = summed_cell_metric(summed_parts)
-                else:
-                    cell = cell_metric(metric, selected, ticker, split_policy)
-                # An annual report repeating a value first known from a 10-Q is
-                # recorded too: readers that prefer annual reports (W39) must see
-                # that the 10-K confirmed it, or they would fall back to an older value.
-                annual_confirms_quarterly = (
-                    current_form in QUARTERLY_REPORT_FORMS
-                    and selected["form"] in ANNUAL_REPORT_FORMS
+            versions.extend(
+                automatic_cell_versions(
+                    metric,
+                    period,
+                    cell_facts,
+                    dividend_facts,
+                    ticker,
+                    split_policy,
+                    adds_leased_equipment,
                 )
-                repeated = current is not None and current == cell.value
-                if repeated and not annual_confirms_quarterly:
-                    continue
-                current = cell.value
-                current_form = selected["form"]
-                versions.append(
-                    MetricVersion(
-                        period_start=start,
-                        period_end=end,
-                        metric=metric,
-                        known_from=report_date,
-                        accession=selected["accession"],
-                        form=selected["form"],
-                        confirmation=CONFIRMED_AUTOMATIC,
-                        value=cell,
-                    )
-                )
+            )
     return with_value_corrections(versions, ticker, periods, value_corrections)
