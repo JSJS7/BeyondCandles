@@ -7,15 +7,18 @@ from decimal import Decimal
 from threading import Lock
 from typing import Any
 
-from app.annual_financials import ANNUAL_REPORT_FORMS
+from app.annual_financials import ANNUAL_REPORT_FORMS, annual_periods
 from app.data_pipeline.equity_exceptions import reviewed_nci_controls
 from app.data_pipeline.equity_facts import instant_equity_positions
-from app.data_pipeline.revenue import (
-    EVIDENCE_INDEX as INCOME_EVIDENCE,
+from app.data_pipeline.income_statements import EVIDENCE_INDEX as INCOME_EVIDENCE
+from app.data_pipeline.sec_cache import (
+    CACHE,
+    RequestGate,
+    SecAccessDenied,
+    cache_instance,
+    verify_reference,
 )
-from app.data_pipeline.sec import CACHE, SecAccessDenied
-from app.data_pipeline.sec_cache import RequestGate
-from app.data_pipeline.sec_catalogue import identifiers, load_all_sec, verify_reference
+from app.data_pipeline.sec_catalogue import identifiers, load_all_sec
 from app.data_pipeline.sec_history import (
     HISTORY_INDEX,
     prepare_company_facts,
@@ -132,8 +135,6 @@ def cache_evidence(jobs, evidence):
             )
             summary = verify_reference(entry["summary"]).read_bytes()
             if kind == "instance":
-                from app.data_pipeline.revenue_facts import cache_instance
-
                 gate.run_alone(
                     lambda: cache_instance(cik, accession, entry), interval=0.5
                 )
@@ -891,8 +892,6 @@ def group_confirmed_by_annual_report(
 
 def equity_tasks():
     """Build review periods from the frozen source cache without using prior approvals."""
-    from app.annual_financials import annual_periods
-
     issuers = identifiers()
     history = read_json(HISTORY_INDEX) if HISTORY_INDEX.exists() else {"issuers": {}}
     calendar = fiscal_rules()

@@ -6,7 +6,7 @@ from decimal import Decimal
 
 from helpers import reported_fact
 
-from app.data_pipeline.equity import (
+from app.data_pipeline.equity_review import (
     select_components,
     statement_files,
     statement_positions,
@@ -325,7 +325,7 @@ class EquityStatementTests(unittest.TestCase):
 
     def test_overlapping_or_unknown_accounts_cannot_prove_parent_scope(self):
         """Even a matching sum cannot approve overlapping APIC columns or an unknown ownership class."""
-        from app.data_pipeline.equity import closed_parent_accounts
+        from app.data_pipeline.equity_review import closed_parent_accounts
 
         columns = [
             "Statement",
@@ -346,7 +346,7 @@ class EquityStatementTests(unittest.TestCase):
         """Boston Scientific's 2021 statement in millions: the accounts add up to 16,623
         against a total of 16,622, which six rounded amounts can explain (at most 3);
         a residual larger than rounding still rejects the closure."""
-        from app.data_pipeline.equity import closed_parent_accounts
+        from app.data_pipeline.equity_review import closed_parent_accounts
 
         columns = [
             "Statement",
@@ -488,7 +488,7 @@ class EquityStatementTests(unittest.TestCase):
 
     def test_parent_account_closure_excludes_redeemable_nci(self):
         """Copart's temporary NCI sits outside permanent parent equity and its account sum."""
-        from app.data_pipeline.equity import closed_parent_accounts
+        from app.data_pipeline.equity_review import closed_parent_accounts
 
         columns = [
             "Statement",
@@ -777,7 +777,7 @@ class EquityInstanceTests(unittest.TestCase):
 
     def test_nci_scope_control_excludes_redeemable_columns(self):
         """A mixed equity table's redeemable column cannot prove permanent NCI scope."""
-        from app.data_pipeline.equity import statement_nci_controls
+        from app.data_pipeline.equity_review import statement_nci_controls
 
         html = '<table class="report"><tr><th>USD ($)</th><th>Total</th><th>Noncontrolling interests</th><th>Redeemable noncontrolling interests</th></tr>'
         html += f'<tr><td><a onclick="defref_us-gaap_{GROUP}">Balance</a></td><td>100</td><td>20</td><td>30</td></tr></table>'
@@ -924,11 +924,11 @@ class AnnualReportConfirmationTests(unittest.TestCase):
     def confirm(self, annual_choices):
         from unittest.mock import patch
 
-        from app.data_pipeline.equity import group_confirmed_by_annual_report
+        from app.data_pipeline.equity_review import group_confirmed_by_annual_report
 
         jobs = set()
         with patch(
-            "app.data_pipeline.equity.source_choices",
+            "app.data_pipeline.equity_review.source_choices",
             return_value=(annual_choices, [], True, set()),
         ):
             return group_confirmed_by_annual_report(

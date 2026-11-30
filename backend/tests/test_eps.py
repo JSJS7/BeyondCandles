@@ -11,7 +11,7 @@ from unittest.mock import patch
 from helpers import reported_fact
 
 from app.annual_financials import annual_periods
-from app.data_pipeline.eps import (
+from app.data_pipeline.eps_review import (
     eps_position,
     instance_eps,
     report_column_eps,
@@ -516,7 +516,7 @@ class EpsOriginalSourceTests(unittest.TestCase):
                     for k, v in fact.items()
                 },
             }
-            with patch("app.data_pipeline.sec_catalogue.CACHE", Path(directory)):
+            with patch("app.data_pipeline.sec_cache.CACHE", Path(directory)):
                 self.assertEqual(source_fact(record), fact)
                 record["fact"]["value"] = "88"
                 with self.assertRaisesRegex(ValueError, "changed"):
@@ -625,8 +625,8 @@ class ReportColumnEpsTests(unittest.TestCase):
             index_record("instance", DILUTED_TAG, "q", form="10-Q"),
         ]
         with (
-            patch("app.data_pipeline.eps.verify_reference") as reference,
-            patch("app.data_pipeline.eps.instance_eps", side_effect=parse),
+            patch("app.data_pipeline.eps_review.verify_reference") as reference,
+            patch("app.data_pipeline.eps_review.instance_eps", side_effect=parse),
         ):
             reference.return_value.read_bytes.return_value = b""
             facts = report_column_eps([(COMBINED_CIK, {})], records, {})
@@ -655,8 +655,10 @@ class ReportColumnEpsTests(unittest.TestCase):
             index_record("instance", accession="same"),
         ]
         with (
-            patch("app.data_pipeline.eps.verify_reference") as reference,
-            patch("app.data_pipeline.eps.instance_eps", return_value=[conflicting]),
+            patch("app.data_pipeline.eps_review.verify_reference") as reference,
+            patch(
+                "app.data_pipeline.eps_review.instance_eps", return_value=[conflicting]
+            ),
         ):
             reference.return_value.read_bytes.return_value = b""
             with self.assertRaisesRegex(ValueError, "Conflicting EPS"):

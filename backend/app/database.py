@@ -4,6 +4,8 @@ The API always needs the database, so its modules import `get_connection` at the
 Pipeline commands import `engine` inside the function that opens the connection, for two
 reasons: commands that work without a database (audits and reviews of cached SEC files)
 then run without any settings, and tests can replace `engine` for the duration of a test.
+The API modules that some commands call (the screener, the backtest, the app for the
+static export) import this module, so those commands import them inside the function too.
 Tables and queries need only the models (app/models), which import nothing from here.
 """
 

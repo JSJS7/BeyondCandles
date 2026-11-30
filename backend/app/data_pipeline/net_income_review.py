@@ -5,11 +5,29 @@ import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
 from html import escape
 
-from app.data_pipeline.sec import extract_facts
-from app.data_pipeline.sec_cache import cached
+from app.annual_financials import annual_periods
+from app.data_pipeline.income_statements import (
+    EVIDENCE_INDEX,
+    download_evidence,
+    issuer_income_files,
+)
+from app.data_pipeline.sec_cache import cached, verify_reference
+from app.data_pipeline.sec_catalogue import identifiers, load_all_sec
+from app.data_pipeline.sec_facts import extract_facts
+from app.data_pipeline.sec_history import HISTORY_INDEX, prepare_company_facts
+from app.data_pipeline.sec_statements import (
+    StatementRows,
+    displayed_amount,
+    expand_columns,
+    matches_rendered_value,
+    normalized_label,
+    statement_total,
+)
 from app.data_pipeline.source_files import SELECTION, read_json, sha256, write_json
 from app.exact_sums import exact_weighted_sum
+from app.fiscal_periods import canonical_period, fiscal_rules
 from app.net_income import PARENT_TAG, RULES_PATH
+from app.schemas.stock import FilingValue
 
 COMMON_TAG = "NetIncomeLossAvailableToCommonStockholdersBasic"
 NCI_TAGS = (
@@ -66,14 +84,6 @@ def supporting_facts(body, base_facts):
 
 def position(html, tag, end, expected=None, allocation=False):
     """Match source value, date and scale even in joint statements with spanned footnotes."""
-    from app.data_pipeline.sec_statements import (
-        StatementRows,
-        displayed_amount,
-        expand_columns,
-        matches_rendered_value,
-        statement_total,
-    )
-
     parser = StatementRows()
     parser.feed(html)
     headers = []
@@ -126,12 +136,6 @@ def position(html, tag, end, expected=None, allocation=False):
 
 def verify_exception(html, current, end, parent_control=False):
     """Reconcile parent income without treating a missing allocation as numeric zero."""
-    from app.data_pipeline.sec_statements import (
-        StatementRows,
-        matches_rendered_value,
-        normalized_label,
-    )
-
     parser = StatementRows()
     parser.feed(html)
     present = set()
@@ -330,10 +334,6 @@ def verify_exception(html, current, end, parent_control=False):
 
 def mastercard_control(entry, period, variants):
     """Verify the issuer-specific ProfitLoss meaning in the dated parent-equity column."""
-    from app.data_pipeline.sec_statements import StatementRows, displayed_amount
-
-    from .sec_catalogue import verify_reference
-
     reference = entry.get("parent_income_equity")
     if not reference:
         return False
@@ -391,8 +391,6 @@ def mastercard_control(entry, period, variants):
 
 def cache_parent_controls(sources, evidence):
     """Cache only the extra Mastercard statements needed to confirm the parent column."""
-    from .sec_catalogue import verify_reference
-
     for cik, accession in sorted(sources):
         if cik != "0001141391":
             continue
@@ -413,41 +411,8 @@ def cache_parent_controls(sources, evidence):
         )
 
 
-def issuer_income_files(summary, cik):
-    """Do not confuse a joint filer's parent statement with a subsidiary statement."""
-    from .revenue import income_statement_files
-
-    candidates = income_statement_files(summary)
-    names = {
-        "0000004904": {"consolidated statements of income"},
-        "0001032208": {"consolidated statements of operations"},
-        "0000092122": {"consolidated statements of income - southern"},
-    }
-    if cik not in names:
-        return candidates
-    reports = list(ET.fromstring(summary).iter("Report"))
-    allowed = names[cik]
-    if cik == "0000092122" and not any(
-        (r.findtext("ShortName") or "").lower() in allowed for r in reports
-    ):
-        allowed = {"consolidated statements of income"}
-    return [
-        r.findtext("HtmlFileName")
-        for r in reports
-        if (r.findtext("ShortName") or "").lower() in allowed
-        and r.findtext("HtmlFileName") in candidates
-    ]
-
-
 def review_net_income(fetch=False):
     """Publish reproducible exception rules, retaining unresolved definitions explicitly."""
-    from app.annual_financials import annual_periods
-    from app.fiscal_periods import canonical_period, fiscal_rules
-    from app.schemas.stock import FilingValue
-
-    from .revenue import EVIDENCE_INDEX, download_evidence
-    from .sec_catalogue import identifiers, load_all_sec, verify_reference
-    from .sec_history import HISTORY_INDEX, prepare_company_facts
 
     issuers = identifiers()
     history = read_json(HISTORY_INDEX) if HISTORY_INDEX.exists() else {"issuers": {}}
@@ -485,7 +450,7 @@ def review_net_income(fetch=False):
         (v.source_cik, v.accession) for _, _, variants in tasks for v in variants
     }
     if fetch:
-        download_evidence(issuers, history, evidence, extra_jobs=sources)
+        download_evidence(sources, evidence)
         cache_parent_controls(sources, evidence)
         write_json(EVIDENCE_INDEX, evidence)
     policy = {

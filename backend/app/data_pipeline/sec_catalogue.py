@@ -5,9 +5,12 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 
-from app.data_pipeline.identifiers import IDENTIFIERS, IssuerIdentifiers
-from app.data_pipeline.sec import CACHE, CacheIntegrityError
-from app.data_pipeline.sec_cache import cached
+from app.data_pipeline.identifiers import IDENTIFIERS, verify_submission
+from app.data_pipeline.sec_cache import CACHE, cached, verify_reference
+from app.data_pipeline.sec_history import (
+    fetch_history_sources,
+    validate_history_catalogue,
+)
 from app.data_pipeline.source_files import SELECTION, read_json, sha256, write_json
 
 ALL_INDEX = CACHE / "all-index.json"
@@ -24,32 +27,9 @@ def identifiers():
     ciks = {entry["cik"] for entry in document["companies"].values()}
     if len(ciks) != len(expected):
         raise ValueError("Selected companies must have distinct SEC issuers")
-    from .sec_history import validate_history_catalogue
 
     validate_history_catalogue(document["companies"])
     return document["companies"]
-
-
-def verify_reference(reference):
-    path = CACHE / reference["file"]
-    if path.parent != CACHE or sha256(path) != reference["sha256"]:
-        raise CacheIntegrityError("SEC cache checksum mismatch")
-    return path
-
-
-def verify_submission(ticker, entry, submission):
-    if str(submission["cik"]).zfill(10) != entry["cik"]:
-        raise ValueError(f"Submission CIK mismatch: {ticker}")
-    if ticker in submission.get("tickers", []):
-        return
-    if not entry.get("evidence"):
-        raise ValueError(f"Missing historical SEC identity evidence: {ticker}")
-    parser = IssuerIdentifiers()
-    parser.feed(verify_reference(entry["evidence"]).read_text(encoding="utf-8"))
-    ciks = {value.zfill(10) for value in parser.values["entitycentralindexkey"]}
-    symbols = {value.replace(".", "-") for value in parser.values["tradingsymbol"]}
-    if entry["cik"] not in ciks or ticker.replace(".", "-") not in symbols:
-        raise ValueError(f"Historical identity evidence mismatch: {ticker}")
 
 
 def fetch_all_sec(refresh=False):
@@ -68,7 +48,6 @@ def fetch_all_sec(refresh=False):
         # Reading every cached company checks its hashes and identity before reuse.
         for _ in companies:
             pass
-        from .sec_history import fetch_history_sources
 
         predecessors = fetch_history_sources(issuers)
         return {
@@ -116,7 +95,6 @@ def fetch_all_sec(refresh=False):
         "companies": {ticker: progress["companies"][ticker] for ticker in issuers},
     }
     # A predecessor failure must leave the previous full snapshot and refresh state intact.
-    from .sec_history import fetch_history_sources
 
     predecessors = fetch_history_sources(issuers, refresh=refreshing)
     write_json(ALL_INDEX, index)

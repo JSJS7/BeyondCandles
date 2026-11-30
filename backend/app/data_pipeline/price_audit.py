@@ -1,10 +1,13 @@
-"""Check the dividends implied by Adjusted Close against SEC facts and a second source.
+"""Screen the prepared prices against SEC facts and a second source (audit-prices).
 
-Adjusted Close / Close changes only on a distribution, so each change is a vendor event
-with an implied cash amount. Every event is compared with the DoltHub dividend table, and
-every fiscal year with the dividends per share the company reported to the SEC. The SEC
-decides when the vendor and DoltHub disagree. Whatever stays unexplained needs a reviewed
-entry in data/dividend-audit-reviews.json, pinned to the values it saw.
+Three screens, each with its reviewed exceptions: material changes of the vendor's
+adjustment factor (data/price-audit-reviews.json), companies whose dividend coverage
+ends early, and the dividends themselves. Adjusted Close / Close changes only on a
+distribution, so each change is a vendor event with an implied cash amount. Every event
+is compared with the DoltHub dividend table, and every fiscal year with the dividends
+per share the company reported to the SEC. The SEC decides when the vendor and DoltHub
+disagree. Whatever stays unexplained needs a reviewed entry in
+data/dividend-audit-reviews.json, pinned to the values it saw.
 """
 
 import csv
@@ -15,7 +18,7 @@ import statistics
 import time
 from bisect import bisect_left
 from collections import defaultdict
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from urllib.error import URLError
@@ -23,13 +26,13 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from app.annual_financials import ANNUAL_REPORT_FORMS
-from app.data_pipeline.price_adjustments import (
-    FACTOR_NOISE,
-    reviewed_price_events,
-    vendor_factor_change,
-)
+from app.data_pipeline.price_adjustments import FACTOR_NOISE, vendor_factor_change
+from app.data_pipeline.prices import validate_prices
+from app.data_pipeline.sec_catalogue import identifiers, load_all_sec
+from app.data_pipeline.sec_history import HISTORY_INDEX, read_predecessor
 from app.data_pipeline.source_files import ROOT, read_json, write_json
 from app.data_pipeline.validation import number
+from app.eps_splits import split_rules
 
 REVIEWS = ROOT / "data/dividend-audit-reviews.json"
 EVIDENCE_API = "https://www.dolthub.com/api/v1alpha1/post-no-preference/stocks/master"
@@ -553,4 +556,192 @@ def audit_dividends(price_path, reported, rules, *, fetch=False):
         "reviewed_flags": reviewed_count,
         "unreviewed_flags": unreviewed,
         "reviews_not_found": not_found,
+    }
+
+
+REVIEWED_EVENTS = ROOT / "data/price-audit-reviews.json"
+
+
+def scan_adjustment_factors(rows):
+    """Flag material factor changes for inspection; never clip market returns."""
+    previous = {}
+    companies = {}
+    material_events = []
+
+    for row in rows:
+        ticker = row["ticker"]
+        day = row["date"]
+        close = number(row["close"], "Close")
+        factor = number(row["adjusted_close"], "Adjusted Close") / close
+        company = companies.setdefault(ticker, {"last_adjustment": None, "sessions": 0})
+        company["sessions"] += 1
+
+        if ticker in previous:
+            previous_day, previous_factor = previous[ticker]
+            if day <= previous_day:
+                raise ValueError(
+                    f"Price audit requires chronological sessions: {ticker}"
+                )
+
+            change = factor / previous_factor - 1
+            if abs(change) > Decimal("0.00001"):
+                company["last_adjustment"] = day
+            if abs(change) > Decimal("0.03"):
+                material_events.append(
+                    {
+                        "ticker": ticker,
+                        "date": day,
+                        "factor_change_percent": str(change * 100),
+                    }
+                )
+
+        previous[ticker] = day, factor
+
+    return companies, material_events
+
+
+def find_dividend_coverage_gap(factor_statistics, body, period_end):
+    """Screen common per-share cash facts, excluding aggregate subsidiary dividends."""
+    recent_from = (date.fromisoformat(period_end) - timedelta(days=183)).isoformat()
+    if (
+        factor_statistics["last_adjustment"]
+        and factor_statistics["last_adjustment"] >= recent_from
+    ):
+        return None
+
+    candidates = []
+    for tag in (
+        "CommonStockDividendsPerShareCashPaid",
+        "CommonStockDividendsPerShareDeclared",
+    ):
+        units = body.get("facts", {}).get("us-gaap", {}).get(tag, {}).get("units", {})
+        for fact in units.get("USD/shares", []):
+            is_recent_period = recent_from <= fact["end"] <= period_end
+            was_filed = fact.get("filed", "9999") <= period_end
+            is_positive = number(str(fact["val"]), tag) > 0
+            if is_recent_period and was_filed and is_positive:
+                candidates.append({"tag": tag, **fact})
+
+    if not candidates:
+        return None
+
+    evidence = max(candidates, key=lambda fact: (fact["end"], fact["filed"]))
+    return {
+        "last_adjustment": factor_statistics["last_adjustment"],
+        "reason": "Recent common-share dividends reported, but no recent source adjustment; check ex-dates and share basis before correction",
+        "sec_evidence": evidence,
+    }
+
+
+def reviewed_price_events():
+    """Hand-reviewed material factor changes, by (ticker, date)."""
+    document = read_json(REVIEWED_EVENTS)
+    if document["version"] != 1:
+        raise ValueError("Unsupported reviewed price events version")
+    return {(event["ticker"], event["date"]): event for event in document["events"]}
+
+
+def separate_reviewed_events(material_events, reviewed):
+    """Split the screen's events into reviewed and still unreviewed ones.
+
+    A review covers only the exact factor change it saw: if the prepared prices
+    change, the event is unreviewed again. Reviewed events the screen no longer
+    finds are returned too, because their disappearance is also a data change.
+    """
+    unreviewed = []
+    matched = set()
+    for event in material_events:
+        key = (event["ticker"], event["date"])
+        review = reviewed.get(key)
+        if review and review["factor_change_percent"] == event["factor_change_percent"]:
+            matched.add(key)
+        else:
+            unreviewed.append(event)
+    missing = [
+        {"ticker": ticker, "date": day}
+        for ticker, day in sorted(set(reviewed) - matched)
+    ]
+    return unreviewed, len(matched), missing
+
+
+def reviewed_coverage_gaps():
+    """Hand-reviewed dividend coverage gaps, by ticker."""
+    return read_json(REVIEWED_EVENTS).get("coverage_gaps", {})
+
+
+def separate_reviewed_gaps(gaps, reviewed):
+    """Split coverage gaps into reviewed and still unreviewed ones.
+
+    A review covers only the last adjustment date it saw. Reviewed gaps the screen
+    no longer finds are returned too, because that is also a data change.
+    """
+    unreviewed = {}
+    matched = set()
+    for ticker, gap in gaps.items():
+        review = reviewed.get(ticker)
+        if review and review["last_adjustment"] == gap["last_adjustment"]:
+            matched.add(ticker)
+        else:
+            unreviewed[ticker] = gap
+    missing = sorted(set(reviewed) - matched)
+    return unreviewed, missing
+
+
+def audit_prices(fetch=False):
+    """Screen all 200 prepared histories against cached SEC dividends and a second source."""
+
+    path, _, summary = validate_prices()
+    with path.open(encoding="utf-8", newline="") as handle:
+        companies, material_events = scan_adjustment_factors(csv.DictReader(handle))
+
+    issuers = identifiers()
+    history_index = read_json(HISTORY_INDEX)
+    rules = split_rules()
+    _, entries = load_all_sec()
+    gaps = {}
+    reported = {}
+    for ticker, (entry, body) in entries:
+        gap = find_dividend_coverage_gap(companies[ticker], body, summary["period_end"])
+        if gap:
+            gaps[ticker] = {**gap, "source": entry["facts"]}
+        history = issuers[ticker].get("history") or {}
+        predecessors = [
+            read_predecessor(source, history_index)
+            for source in history.get("predecessors", [])
+            # A source outside the current view paid another share's dividends
+            # (Johnson Controls before Tyco's shares became JCI's).
+            if source.get("current_view", True)
+        ]
+        reported[ticker] = reported_dividends(ticker, [body, *predecessors], rules)
+
+    dividends = audit_dividends(path, reported, rules, fetch=fetch)
+    unreviewed, reviewed_count, missing = separate_reviewed_events(
+        material_events, reviewed_price_events()
+    )
+    unreviewed_gaps, missing_gaps = separate_reviewed_gaps(
+        gaps, reviewed_coverage_gaps()
+    )
+    needs_review = (
+        unreviewed_gaps
+        or missing_gaps
+        or unreviewed
+        or missing
+        or dividends["status"] == "needs_review"
+    )
+    return {
+        "status": "needs_review" if needs_review else "screen_passed",
+        "companies": len(companies),
+        "prices": summary["prices"],
+        "adjustment_rules_sha256": summary["adjustment_rules_sha256"],
+        "dividend_coverage_candidates": unreviewed_gaps,
+        "reviewed_coverage_gaps_not_found": missing_gaps,
+        "dividend_audit": dividends,
+        "material_factor_changes": unreviewed,
+        "reviewed_factor_changes": reviewed_count,
+        "reviewed_events_not_found": missing,
+        "limitations": [
+            "A screen is not an independent verification of every corporate action",
+            "Material changes can be valid special dividends or spin-offs; no automatic correction is inferred",
+            "Per-share SEC facts do not provide complete ex-date, cash-distribution or spin-off coverage",
+        ],
     }

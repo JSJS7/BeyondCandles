@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 from decimal import Decimal, InvalidOperation
 from typing import cast
 
-from app.data_pipeline.sec import XBRLDI, XBRLI, XSI, usd_unit_ids
+from app.data_pipeline.sec_facts import XBRLDI, XBRLI, XSI, usd_unit_ids
 
 ACCOUNT_ROLES = {
     "CommonStockMember": {"common"},

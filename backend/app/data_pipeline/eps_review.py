@@ -10,10 +10,11 @@ from decimal import Decimal
 from html import escape
 from typing import cast
 
-from app.annual_financials import ANNUAL_REPORT_FORMS
-from app.data_pipeline.revenue_facts import cache_instance
-from app.data_pipeline.sec import (
-    CACHE,
+from app.annual_financials import ANNUAL_REPORT_FORMS, annual_periods
+from app.data_pipeline.equity_exceptions import verify_original_position
+from app.data_pipeline.sec_cache import CACHE, cache_instance, cached, verify_reference
+from app.data_pipeline.sec_catalogue import identifiers, load_all_sec
+from app.data_pipeline.sec_facts import (
     ISO4217,
     WINDOW_END,
     WINDOW_START,
@@ -23,8 +24,7 @@ from app.data_pipeline.sec import (
     extract_facts,
     period_kind,
 )
-from app.data_pipeline.sec_cache import cached
-from app.data_pipeline.sec_catalogue import verify_reference
+from app.data_pipeline.sec_history import HISTORY_INDEX, prepare_company_facts
 from app.data_pipeline.sec_statements import (
     StatementRows,
     matches_rendered_value,
@@ -38,10 +38,12 @@ from app.eps import (
     DILUTED_TAG,
     RULES_PATH,
     UNIT_TAG,
+    eps_rules,
 )
 from app.fact_identity import fact_identity, variants_fingerprint
 from app.fiscal_periods import canonical_period, fiscal_rules, period_key
 from app.growth import EPS_REPORT_COLUMN_METRIC
+from app.revenue import revenue_rules
 
 EVIDENCE_INDEX = CACHE / "eps-evidence-index.json"
 FACTS_INDEX = CACHE / "eps-facts-index.json"
@@ -548,9 +550,6 @@ AXON_REVISION_KEY = "0001069183:2021-01-01:2021-12-31"
 
 def review_axon_revision(facts, evidence, fetch=False):
     """Reproduce the revised full-year EPS from its original note and exact XBRL context."""
-    from app.annual_financials import annual_periods
-    from app.data_pipeline.equity_exceptions import verify_original_position
-
     cik, accession = "0001069183", "0001069183-24-000061"
     source_key = cik + ":" + accession
     entry = evidence.setdefault(source_key, {})
@@ -658,12 +657,6 @@ def review_axon_revision(facts, evidence, fetch=False):
 
 def review_eps(fetch=False):
     """Review missing/exceptional periods; standard diluted EPS remains an explicit standard concept."""
-    from app.annual_financials import annual_periods
-    from app.data_pipeline.sec_catalogue import identifiers, load_all_sec
-    from app.data_pipeline.sec_history import HISTORY_INDEX, prepare_company_facts
-    from app.eps import eps_rules
-    from app.revenue import revenue_rules
-
     issuers = identifiers()
     history = read_json(HISTORY_INDEX) if HISTORY_INDEX.exists() else {"issuers": {}}
     revenue = revenue_rules()

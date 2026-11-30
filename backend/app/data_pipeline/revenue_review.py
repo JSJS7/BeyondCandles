@@ -1,18 +1,24 @@
 """Review total-revenue definitions against SEC-rendered income statements."""
 
-import re
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timezone
 from decimal import Decimal
-from threading import Lock
-from time import sleep
 
 from app.annual_financials import ANNUAL_REPORT_FORMS
-from app.data_pipeline.sec import CACHE, CacheIntegrityError, SecAccessDenied
-from app.data_pipeline.sec_cache import RequestGate, cached
-from app.data_pipeline.sec_catalogue import identifiers, load_all_sec, verify_reference
+from app.data_pipeline.income_statements import (
+    EVIDENCE_INDEX,
+    download_evidence,
+    issuer_income_files,
+)
+from app.data_pipeline.sec_cache import (
+    CacheIntegrityError,
+    SecAccessDenied,
+    cache_instance,
+    cached,
+    verify_reference,
+)
+from app.data_pipeline.sec_catalogue import identifiers, load_all_sec
 from app.data_pipeline.sec_history import HISTORY_INDEX, prepare_company_facts
 from app.data_pipeline.sec_statements import (
     matches_rendered_value,
@@ -27,65 +33,14 @@ from app.data_pipeline.source_files import (
     write_json,
 )
 from app.exact_sums import exact_sum, exact_weighted_sum
+from app.fiscal_periods import canonical_period, fiscal_rules
 from app.revenue import RULES_PATH, period_key
 
-from .revenue_facts import (
-    SUPPLEMENT_INDEX,
-    cache_instance,
-    instance_facts,
-)
-
-EVIDENCE_INDEX = CACHE / "revenue-evidence-index.json"
-
-
-def income_statement_files(summary):
-    """Restrict evidence to primary income/operations statements, not revenue notes."""
-    reports = []
-    combined_reports = []
-    for report in ET.fromstring(summary).iter("Report"):
-        fields = {child.tag: child.text or "" for child in report}
-        name = fields.get("ShortName", "").lower()
-        category = fields.get("MenuCategory")
-        is_statement = category == "Statements"
-        if category in ("Uncategorized", None, ""):
-            is_statement = " - Statement - " in fields.get("LongName", "")
-        if not is_statement or any(
-            term in name
-            for term in (
-                "parenthetical",
-                "quarterly results",
-                "quarterly financial data",
-            )
-        ):
-            continue
-        if any(term in name for term in ("cash flow", "equity", "balance")):
-            continue
-        if not any(
-            term in name
-            for term in (
-                "income",
-                "operations",
-                "earnings",
-                "profit",
-                "comprehensive loss",
-            )
-        ):
-            continue
-        filename = fields.get("HtmlFileName", "")
-        if re.fullmatch(r"R\d+\.htm", filename):
-            if "comprehensive" in name:
-                combined_reports.append(filename)
-            else:
-                reports.append(filename)
-    # A separate comprehensive-income statement usually has no revenue. Use it only
-    # when the filer presents a combined statement and no ordinary income statement.
-    return reports or combined_reports
+from .revenue_facts import SUPPLEMENT_INDEX, instance_facts
 
 
 def fact_period_key(fact, rules=None):
     """Use reviewed fiscal aliases only for identifying the presentation period."""
-    from app.fiscal_periods import canonical_period, fiscal_rules
-
     calendar = fiscal_rules() if rules is None else rules
     start, end = canonical_period(fact, calendar)
     return period_key(fact["source_cik"], start, end)
@@ -93,8 +48,6 @@ def fact_period_key(fact, rules=None):
 
 def review_jobs(facts):
     """Review the latest revenue filing for every annual-report period, never an older tag."""
-    from app.fiscal_periods import fiscal_rules
-
     calendar = fiscal_rules()
     eligible = [
         fact
@@ -139,88 +92,6 @@ def review_jobs(facts):
     return [(source, groups[source], covered[source]) for source in sorted(covered)]
 
 
-def download_evidence(
-    issuers,
-    history_index,
-    evidence,
-    extra_jobs=None,
-    *,
-    statement_selector=None,
-    evidence_path=None,
-):
-    """Overlap network latency with four workers and one shared four-requests/second gate."""
-    output_path = EVIDENCE_INDEX if evidence_path is None else evidence_path
-    jobs = set(extra_jobs or [])
-    _, companies = load_all_sec()
-    for ticker, (entry, body) in companies:
-        facts = prepare_company_facts(
-            entry, body, issuers[ticker].get("history"), history_index
-        )
-        if extra_jobs is None:
-            jobs.update(source for source, _, _ in review_jobs(facts))
-    gate = RequestGate("SEC statement downloads stopped after SEC denied access")
-    checkpoint = Lock()
-
-    def download(url, previous):
-        if previous and previous["url"] == url:
-            try:
-                verify_reference(previous)
-                return previous
-            except (OSError, ValueError):
-                pass
-        return gate.fetch(url)
-
-    def download_filing(source):
-        cik, accession = source
-        key = cik + ":" + accession
-        old = evidence.get(key, {}).copy()
-        base = f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{accession.replace('-', '')}/"
-        try:
-            old["summary"] = download(base + "FilingSummary.xml", old.get("summary"))
-            summary = verify_reference(old["summary"]).read_bytes()
-            if statement_selector is None:
-                files = income_statement_files(summary)
-            else:
-                files = statement_selector(summary, cik)
-            for filename in files:
-                old[filename] = download(base + filename, old.get(filename))
-        except (ValueError, ET.ParseError) as exc:
-            if gate.stopped.is_set():
-                raise
-            old["download_issue"] = str(exc)
-        with checkpoint:
-            evidence[key] = old
-            # Windows file watchers can briefly hold the published JSON during replacement.
-            for attempt in range(4):
-                try:
-                    write_json(output_path, evidence)
-                    break
-                except PermissionError:
-                    if attempt == 3:
-                        raise
-                    sleep(0.1 * (attempt + 1))
-
-    print(
-        f"SEC statement evidence: {len(jobs)} filings to check (existing cache is reused)",
-        flush=True,
-    )
-    with ThreadPoolExecutor(max_workers=4) as executor:
-        futures = [executor.submit(download_filing, source) for source in sorted(jobs)]
-        try:
-            for completed, future in enumerate(as_completed(futures), 1):
-                future.result()
-                if completed % 25 == 0 or completed == len(jobs):
-                    print(
-                        f"SEC statement evidence: {completed}/{len(jobs)} filings cached",
-                        flush=True,
-                    )
-        except Exception:
-            gate.stopped.set()
-            for future in futures:
-                future.cancel()
-            raise
-
-
 BANK_COMPONENTS = ("InterestIncomeExpenseNet", "NoninterestIncome")
 BANK_CIKS = {
     "0000072971",
@@ -228,6 +99,18 @@ BANK_CIKS = {
     "0000927628",
     "0000092230",
 }  # WFC, USB, COF, TFC
+
+
+def revenue_evidence_jobs(issuers, history_index):
+    """The filings whose income statements the revenue review reads: {(cik, accession)}."""
+    jobs = set()
+    _, companies = load_all_sec()
+    for ticker, (entry, body) in companies:
+        facts = prepare_company_facts(
+            entry, body, issuers[ticker].get("history"), history_index
+        )
+        jobs.update(source for source, _, _ in review_jobs(facts))
+    return jobs
 
 
 def verified_bank_total(html, end_date, group, period):
@@ -476,7 +359,6 @@ def verify_filing_period(
     attempts = []
     try:
         summary = old["summary"]
-        from app.data_pipeline.net_income import issuer_income_files
 
         files = issuer_income_files(verify_reference(summary).read_bytes(), cik)
         matches = []
@@ -628,7 +510,8 @@ def review_revenue(fetch=False):
         read_json(SUPPLEMENT_INDEX) if SUPPLEMENT_INDEX.exists() else {"filings": {}}
     )
     if fetch:
-        download_evidence(issuers, history_index, evidence)
+        jobs = revenue_evidence_jobs(issuers, history_index)
+        download_evidence(jobs, evidence)
 
     policy = {
         "version": 2,

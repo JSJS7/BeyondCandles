@@ -1,15 +1,15 @@
 """Read exact reported revenue facts from original XBRL, including issuer custom tags."""
 
 import io
-import json
-import re
 import xml.etree.ElementTree as ET
 from datetime import date
 from decimal import Decimal
 from typing import cast
 
-from app.data_pipeline.sec import (
-    CACHE,
+from app.data_pipeline.eps_review import instance_eps
+from app.data_pipeline.sec_cache import CACHE, verify_reference
+from app.data_pipeline.sec_facts import (
+    CUSTOM_REVENUE_TAGS,
     METRICS,
     WINDOW_END,
     WINDOW_START,
@@ -19,21 +19,10 @@ from app.data_pipeline.sec import (
     period_kind,
     usd_unit_ids,
 )
-from app.data_pipeline.sec_cache import cached
 from app.data_pipeline.source_files import read_json
+from app.timeline import timeline_rules
 
 SUPPLEMENT_INDEX = CACHE / "revenue-facts-index.json"
-CUSTOM_REVENUE_TAGS = {
-    ("bac", "RevenuesNetOfInterestExpenseBeforeProvisionForLoanLoss"),
-    ("xom", "SalesAndOtherOperatingRevenueIncludingSalesBasedTaxes"),
-    ("xom", "TotalRevenuesAndOtherIncome"),
-    ("bk", "TotalRevenuesIncludingRevenueGeneratedByVariableInterestEntities"),
-    ("amp", "NetRevenues"),
-    # American Express 10-Ks for 2015 and 2016, before the us-gaap concept.
-    ("axp", "TotalRevenuesNetOfInterestExpense"),
-    # Intercontinental Exchange: revenues less transaction-based expenses (M51).
-    ("ice", "RevenuesLessTransactionBasedExpenses"),
-}
 
 
 def instance_facts(body, cik, metadata, concepts):
@@ -109,8 +98,6 @@ def instance_facts(body, cik, metadata, concepts):
 
 def supplemental_facts(ciks):
     """Reproduce supplemental facts offline; corrupt source files stop the whole import."""
-    from app.data_pipeline.sec_catalogue import verify_reference
-
     if not SUPPLEMENT_INDEX.exists():
         return []
     index = read_json(SUPPLEMENT_INDEX)
@@ -194,10 +181,6 @@ def timeline_filing_facts(ciks):
     Only the listed period is read: these filings date that period's first version and
     must not change which report is the latest for the earlier years they also show.
     """
-    from app.data_pipeline.eps import instance_eps
-    from app.data_pipeline.sec_catalogue import verify_reference
-    from app.timeline import timeline_rules
-
     result = []
     for filing in timeline_rules()["filings"]:
         cik = filing["cik"]
@@ -221,30 +204,3 @@ def timeline_filing_facts(ciks):
         period_end = date.fromisoformat(filing["period_end"])
         result.extend(fact for fact in facts if fact["period_end"] == period_end)
     return result
-
-
-def cache_instance(cik, accession, evidence):
-    """Discover the original instance in the SEC filing directory; never guess its contents."""
-    from app.data_pipeline.sec_catalogue import verify_reference
-
-    base = f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{accession.replace('-', '')}/"
-    evidence["directory"] = cached(base + "index.json", evidence.get("directory"))
-    directory = json.loads(
-        verify_reference(evidence["directory"]).read_text(encoding="utf-8")
-    )
-    candidates = [
-        item["name"]
-        for item in directory["directory"]["item"]
-        if re.fullmatch(r"[A-Za-z0-9_.-]+[.]xml", item["name"])
-        and not item["name"].endswith(("_cal.xml", "_def.xml", "_lab.xml", "_pre.xml"))
-        and item["name"] != "FilingSummary.xml"
-    ]
-    # SEC's extracted inline instance ends in _htm.xml. Earlier filings contain one ordinary instance.
-    extracted = [name for name in candidates if name.endswith("_htm.xml")]
-    candidates = extracted or candidates
-    if len(candidates) != 1:
-        raise ValueError(f"No unique original XBRL instance: {cik}:{accession}")
-    evidence["instance"] = cached(
-        base + candidates[0], evidence.get("instance"), json_response=False
-    )
-    return evidence["instance"]

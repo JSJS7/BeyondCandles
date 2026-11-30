@@ -3,8 +3,8 @@
 import unittest
 from decimal import Decimal
 
-from app.data_pipeline.price_adjustments import (
-    apply_adjustments,
+from app.data_pipeline.price_adjustments import apply_adjustments
+from app.data_pipeline.price_audit import (
     find_dividend_coverage_gap,
     scan_adjustment_factors,
     separate_reviewed_events,

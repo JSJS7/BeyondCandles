@@ -1,20 +1,13 @@
 """Apply reviewed SEC issuer-history rules without changing reported values."""
 
 import json
-from collections import Counter
 from datetime import date, datetime, timezone
 from decimal import Decimal
-from itertools import pairwise
 
 from app.automatic_metrics import AUTOMATIC_METRICS, COVER_SHARE_METRIC
-from app.data_pipeline.sec import (
-    CACHE,
-    WINDOW_YEARS,
-    cover_share_facts,
-    extract_facts,
-)
-from app.data_pipeline.sec_cache import cached
-from app.data_pipeline.source_files import ROOT, read_json, write_json
+from app.data_pipeline.sec_cache import CACHE, cached, verify_reference
+from app.data_pipeline.sec_facts import cover_share_facts, extract_facts
+from app.data_pipeline.source_files import read_json, write_json
 from app.timeline import is_timeline_filing, timeline_rules, within_bounds
 
 HISTORY_INDEX = CACHE / "history-index.json"
@@ -98,8 +91,6 @@ def history_eligible(fact, primary_cik, history):
 
 def read_predecessor(source, index):
     """Verify both cached identities and hashes before accepting a predecessor response."""
-    from .sec_catalogue import verify_reference
-
     entry = index.get("issuers", {}).get(source["cik"])
     if entry is None:
         raise ValueError(f"Missing predecessor cache: {source['cik']}; run fetch-sec")
@@ -120,8 +111,6 @@ def company_sources(entry, body, history, index):
     """The company's SEC facts by issuer: its own and those of reviewed predecessors."""
     sources = [(entry["cik"], body)]
     if history:
-        from .sec_catalogue import verify_reference
-
         for evidence in history["evidence"]:
             verify_reference(evidence)
         for source in history.get("predecessors", []):
@@ -152,7 +141,8 @@ def prepare_automatic_facts(entry, body, history, index):
 
 def prepare_report_column_facts(entry, body, history, index, records, reviews):
     """EPS facts that only growth reads (N117), with the same history membership."""
-    from .eps import report_column_eps
+    # Inside the function, as in prepare_company_facts.
+    from .eps_review import report_column_eps
 
     sources = company_sources(entry, body, history, index)
     facts = report_column_eps(sources, records, reviews)
@@ -163,9 +153,14 @@ def prepare_report_column_facts(entry, body, history, index, records, reviews):
 
 def prepare_company_facts(entry, body, history, index):
     """Retain all source facts and separately mark membership in the approved history."""
-    sources = company_sources(entry, body, history, index)
-    from .net_income import supporting_facts
+    # The EPS and net income reviews read the facts assembled here, and the assembly adds
+    # the records those reviews approved; importing their modules inside the function
+    # keeps the two from importing each other while they load.
+    from .eps_review import supplemental_eps
+    from .net_income_review import supporting_facts
+    from .revenue_facts import supplemental_facts, timeline_filing_facts
 
+    sources = company_sources(entry, body, history, index)
     result = []
     for cik, response in sources:
         facts, _ = extract_facts(response)
@@ -174,18 +169,12 @@ def prepare_company_facts(entry, body, history, index):
             fact["source_cik"] = cik
             fact["history_eligible"] = history_eligible(fact, entry["cik"], history)
             result.append(fact)
-    from .revenue_facts import supplemental_facts
-
     for fact in supplemental_facts({cik for cik, _ in sources}):
         fact["history_eligible"] = history_eligible(fact, entry["cik"], history)
         result.append(fact)
-    from .eps import supplemental_eps
-
     for fact in supplemental_eps({cik for cik, _ in sources}):
         fact["history_eligible"] = history_eligible(fact, entry["cik"], history)
         result.append(fact)
-    from .revenue_facts import timeline_filing_facts
-
     for fact in timeline_filing_facts({cik for cik, _ in sources}):
         fact["history_eligible"] = False
         result.append(fact)
@@ -194,8 +183,6 @@ def prepare_company_facts(entry, body, history, index):
 
 def fetch_history_sources(issuers, refresh=False):
     """Cache only configured predecessor issuers; preserve the published index on failure."""
-    from .sec_catalogue import verify_reference
-
     previous = read_json(HISTORY_INDEX) if HISTORY_INDEX.exists() else {"issuers": {}}
     result = {"retrieved_at": datetime.now(timezone.utc).isoformat(), "issuers": {}}
     for ticker, entry in issuers.items():
@@ -234,85 +221,3 @@ def fetch_history_sources(issuers, refresh=False):
     if result["issuers"]:
         write_json(HISTORY_INDEX, result)
     return len(result["issuers"])
-
-
-def needs_period_review(period_count, missing, overlaps, unverified):
-    """Flag overlapping, unlabelled or missing annual periods of one company.
-
-    A missing fiscal-year label is accepted only with one period per window year: a
-    company whose fiscal year ends early in the next calendar year (e.g. HD) labels
-    every period one year earlier, so its last window year has no label of its own.
-    """
-    has_gap = bool(missing) and period_count < len(WINDOW_YEARS)
-    return bool(overlaps or unverified or has_gap)
-
-
-def audit_history():
-    """Screen the frozen catalogue; report scope limits and unresolved period issues."""
-    from app.annual_financials import annual_periods
-
-    from .identifiers import IDENTIFIERS
-    from .sec_catalogue import identifiers, load_all_sec
-
-    issuers = identifiers()
-    document = read_json(IDENTIFIERS)
-    index = read_json(HISTORY_INDEX) if HISTORY_INDEX.exists() else {"issuers": {}}
-    _, companies = load_all_sec()
-    report = {
-        "status": "screened",
-        "reviewed_at": datetime.now(timezone.utc).isoformat(),
-        "scope": "All selected issuers screened for name history, annual gaps and overlapping periods; this is not a certification of every historical corporate action.",
-        "deferred": document.get("history_review", {}).get("deferred", {}),
-        "companies": {},
-    }
-    totals = Counter()
-    for ticker, (entry, body) in companies:
-        history = issuers[ticker].get("history")
-        facts = prepare_company_facts(entry, body, history, index)
-        eligible = [fact for fact in facts if fact["history_eligible"]]
-        periods = annual_periods(eligible)
-        submission = read_json(CACHE / entry["submissions"]["file"])
-        unverified = any(period.fiscal_year is None for period in periods)
-        fiscal_years = {
-            period.fiscal_year for period in periods if period.fiscal_year is not None
-        }
-        missing = None if unverified else sorted(set(WINDOW_YEARS) - fiscal_years)
-        chronological = sorted(periods, key=lambda period: period.period_end)
-        overlaps = []
-        for earlier, later in pairwise(chronological):
-            if later.period_start <= earlier.period_end:
-                overlaps.append(
-                    [
-                        str(earlier.period_end),
-                        str(later.period_start),
-                        str(later.period_end),
-                    ]
-                )
-        needs_review = needs_period_review(len(periods), missing, overlaps, unverified)
-        status = "needs_review" if needs_review else "screened"
-        if history and history["status"] == "needs_review":
-            status = "needs_review"
-        if ticker in report["deferred"]:
-            status = "deferred_period_review"
-        report["companies"][ticker] = {
-            "status": status,
-            "cik": entry["cik"],
-            "former_names": submission.get("formerNames", []),
-            "note": history["note"] if history else None,
-            "source_facts": len(facts),
-            "history_facts": len(eligible),
-            "excluded_facts": len(facts) - len(eligible),
-            "annual_periods": len(periods),
-            "fiscal_years": sorted(fiscal_years),
-            "missing_fiscal_years": missing,
-            "unverified_fiscal_years": unverified,
-            "overlapping_periods": overlaps,
-        }
-        totals[status] += 1
-        totals["source_facts"] += len(facts)
-        totals["history_facts"] += len(eligible)
-    report["totals"] = dict(totals)
-    if totals["needs_review"]:
-        report["status"] = "needs_review"
-    write_json(ROOT / "data/processed/sec-history-report.json", report)
-    return report

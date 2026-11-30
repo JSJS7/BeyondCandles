@@ -9,15 +9,9 @@ from typing import Any
 from unittest.mock import patch
 from urllib.error import HTTPError
 
-from app.data_pipeline.sec import (
-    SecAccessDenied,
-    cache_response,
-    cover_share_facts,
-    extract_facts,
-    fact_differences,
-    fetch,
-    period_kind,
-)
+from app.data_pipeline.sec import fact_differences
+from app.data_pipeline.sec_cache import SecAccessDenied, cache_response, fetch
+from app.data_pipeline.sec_facts import cover_share_facts, extract_facts, period_kind
 from app.data_pipeline.validation import validate_price
 from app.data_pipeline.verification import fingerprint
 
@@ -243,8 +237,8 @@ class SecTests(unittest.TestCase):
             cached_file.write_bytes(b"interrupted download")
 
             with (
-                patch("app.data_pipeline.sec.CACHE", cache),
-                patch("app.data_pipeline.sec.fetch", return_value=downloaded),
+                patch("app.data_pipeline.sec_cache.CACHE", cache),
+                patch("app.data_pipeline.sec_cache.fetch", return_value=downloaded),
             ):
                 result = cache_response(
                     "https://example.com/facts.json", "BeyondCandles test"
@@ -318,7 +312,7 @@ class SecTests(unittest.TestCase):
 
     def test_unknown_identity_is_not_accepted_by_name_guessing(self):
         """Reject an Apple name match when SEC does not confirm the AAPL ticker."""
-        from app.data_pipeline.sec_catalogue import verify_submission
+        from app.data_pipeline.identifiers import verify_submission
 
         approved_entry = {"cik": "0000320193", "evidence": None}
         unconfirmed_company = {
@@ -339,8 +333,8 @@ class SecTests(unittest.TestCase):
         denied = HTTPError("https://www.sec.gov/x", 403, "Forbidden", Message(), None)
 
         with (
-            patch("app.data_pipeline.sec.urlopen", side_effect=denied) as request,
-            patch("app.data_pipeline.sec.time.sleep"),
+            patch("app.data_pipeline.sec_cache.urlopen", side_effect=denied) as request,
+            patch("app.data_pipeline.sec_cache.sleep"),
         ):
             with self.assertRaises(SecAccessDenied):
                 fetch("https://www.sec.gov/x", "Test agent test@example.com")
@@ -354,8 +348,10 @@ class SecTests(unittest.TestCase):
         )
 
         with (
-            patch("app.data_pipeline.sec.urlopen", side_effect=unavailable) as request,
-            patch("app.data_pipeline.sec.time.sleep"),
+            patch(
+                "app.data_pipeline.sec_cache.urlopen", side_effect=unavailable
+            ) as request,
+            patch("app.data_pipeline.sec_cache.sleep"),
         ):
             with self.assertRaises(ValueError) as raised:
                 fetch("https://www.sec.gov/x", "Test agent test@example.com")
@@ -577,7 +573,7 @@ class CheckModeTests(unittest.TestCase):
             patch("sys.argv", ["data_pipeline", "review-sec-periods", "--check"]),
             patch("app.data_pipeline.source_files.ROOT", self.root),
             patch(
-                "app.data_pipeline.fiscal_periods.review_fiscal_periods",
+                "app.data_pipeline.fiscal_periods_review.review_fiscal_periods",
                 side_effect=review,
             ),
             redirect_stdout(stdout),

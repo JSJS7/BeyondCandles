@@ -11,9 +11,9 @@ import test_data_pipeline as pipeline_tests
 from helpers import reported_fact
 
 from app.annual_financials import annual_periods
+from app.data_pipeline.sec import needs_period_review
 from app.data_pipeline.sec_history import (
     history_eligible,
-    needs_period_review,
     prepare_company_facts,
     read_predecessor,
     validate_history_catalogue,
@@ -137,12 +137,12 @@ class HistoryRulesTests(unittest.TestCase):
         2015-2024 window; in an 11-year window a company with 10 periods and a missing
         year would then have passed the screen.
         """
-        with patch("app.data_pipeline.sec_history.WINDOW_YEARS", range(2015, 2025)):
+        with patch("app.data_pipeline.sec.WINDOW_YEARS", range(2015, 2025)):
             # HD-like: ten periods labelled 2014-2023, so 2024 has no label of its own.
             self.assertFalse(needs_period_review(10, [2024], [], False))
             self.assertTrue(needs_period_review(9, [2024], [], False))
 
-        with patch("app.data_pipeline.sec_history.WINDOW_YEARS", range(2015, 2026)):
+        with patch("app.data_pipeline.sec.WINDOW_YEARS", range(2015, 2026)):
             self.assertFalse(needs_period_review(11, [2025], [], False))
             self.assertTrue(needs_period_review(10, [2025], [], False))
             self.assertFalse(needs_period_review(11, [], [], False))
@@ -154,6 +154,7 @@ class HistoryCacheTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.cache = Path(self.directory.name)
         for module in (
+            "app.data_pipeline.sec_cache",
             "app.data_pipeline.sec_history",
             "app.data_pipeline.sec_catalogue",
         ):
@@ -235,14 +236,14 @@ class HistoryCacheTests(unittest.TestCase):
         with (
             patch("app.data_pipeline.sec.ROOT", self.cache),
             patch(
-                "app.data_pipeline.sec_catalogue.load_all_sec",
+                "app.data_pipeline.sec.load_all_sec",
                 return_value=({"retrieved_at": "fixture"}, iter(companies)),
             ),
             patch(
-                "app.data_pipeline.sec_catalogue.identifiers",
+                "app.data_pipeline.sec.identifiers",
                 return_value={"TEST": {"history": history}},
             ),
-            patch("app.data_pipeline.sec_history.HISTORY_INDEX", index_path),
+            patch("app.data_pipeline.sec.HISTORY_INDEX", index_path),
         ):
             report = audit_sec()["companies"]["TEST"]
 

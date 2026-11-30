@@ -21,6 +21,8 @@ from decimal import Decimal
 from sqlalchemy import bindparam, text
 
 from app.annual_financials import METRIC_NAMES
+from app.data_pipeline.sec_catalogue import identifiers, load_all_sec
+from app.data_pipeline.sec_history import HISTORY_INDEX, read_predecessor
 from app.data_pipeline.source_files import ROOT, read_json, write_json
 
 REVIEWS = ROOT / "data/identity-reviews.json"
@@ -466,9 +468,6 @@ def served_periods(connection):
 def check_identities():
     """Run all checks on the served values; report what no review explains."""
     from app.database import engine
-
-    from .sec_catalogue import identifiers, load_all_sec
-    from .sec_history import HISTORY_INDEX, read_predecessor
 
     with engine.connect() as connection:
         periods = served_periods(connection)

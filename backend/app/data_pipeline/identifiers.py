@@ -5,8 +5,7 @@ from datetime import datetime, timezone
 from html.parser import HTMLParser
 from typing import Any
 
-from app.data_pipeline.sec import CACHE
-from app.data_pipeline.sec_cache import cached
+from app.data_pipeline.sec_cache import CACHE, cached, verify_reference
 from app.data_pipeline.source_files import (
     ROOT,
     SELECTION,
@@ -116,8 +115,6 @@ def resolve_sec():
     for company in selection["companies"]:
         ticker = company["Symbol"]
         if ticker in progress["companies"]:
-            from .sec_catalogue import verify_reference, verify_submission
-
             entry = progress["companies"][ticker]
             submission = read_json(verify_reference(entry["submissions"]))
             if ticker not in submission.get("tickers", []) and not entry.get(
@@ -200,3 +197,18 @@ def resolve_sec():
         result["history_review"] = approved["history_review"]
     write_json(IDENTIFIERS, result)
     return {"status": "verified", "companies": len(expected)}
+
+
+def verify_submission(ticker, entry, submission):
+    if str(submission["cik"]).zfill(10) != entry["cik"]:
+        raise ValueError(f"Submission CIK mismatch: {ticker}")
+    if ticker in submission.get("tickers", []):
+        return
+    if not entry.get("evidence"):
+        raise ValueError(f"Missing historical SEC identity evidence: {ticker}")
+    parser = IssuerIdentifiers()
+    parser.feed(verify_reference(entry["evidence"]).read_text(encoding="utf-8"))
+    ciks = {value.zfill(10) for value in parser.values["entitycentralindexkey"]}
+    symbols = {value.replace(".", "-") for value in parser.values["tradingsymbol"]}
+    if entry["cik"] not in ciks or ticker.replace(".", "-") not in symbols:
+        raise ValueError(f"Historical identity evidence mismatch: {ticker}")

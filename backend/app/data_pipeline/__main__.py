@@ -95,7 +95,7 @@ def run_command(args):
 
         result = import_prices()
     elif args.command == "audit-prices":
-        from .price_adjustments import audit_prices
+        from app.data_pipeline.price_audit import audit_prices
 
         result = audit_prices(fetch=args.fetch)
     elif args.command == "fetch-sec":
@@ -111,7 +111,7 @@ def run_command(args):
 
         result = audit_sec()
     elif args.command == "audit-sec-history":
-        from .sec_history import audit_history
+        from app.data_pipeline.sec import audit_history
 
         result = audit_history()
     elif args.command == "import-sec":
@@ -119,39 +119,39 @@ def run_command(args):
 
         result = import_sec()
     elif args.command == "build-history":
-        from .metric_history import build_history
+        from .metric_history_build import build_history
 
         result = build_history()
     elif args.command == "review-equity":
-        from .equity import review_equity
+        from .equity_review import review_equity
 
         result = review_equity(fetch=args.fetch)
     elif args.command == "review-operating-cash-flow":
-        from .operating_cash_flow import review_cash_flow
+        from .operating_cash_flow_review import review_cash_flow
 
         result = review_cash_flow(fetch=args.fetch)
     elif args.command == "review-eps-splits":
-        from .eps_splits import review_eps_splits
+        from .eps_splits_review import review_eps_splits
 
         result = review_eps_splits()
     elif args.command == "approve-eps-splits":
-        from .eps_splits import approve_eps_splits
+        from .eps_splits_review import approve_eps_splits
 
         result = approve_eps_splits(args.approved_through)
     elif args.command == "review-eps":
-        from .eps import review_eps
+        from .eps_review import review_eps
 
         result = review_eps(fetch=args.fetch)
     elif args.command == "review-net-income":
-        from .net_income import review_net_income
+        from .net_income_review import review_net_income
 
         result = review_net_income(fetch=args.fetch)
     elif args.command == "review-revenue":
-        from .revenue import review_revenue
+        from .revenue_review import review_revenue
 
         result = review_revenue(fetch=args.fetch)
     elif args.command == "review-sec-periods":
-        from .fiscal_periods import review_fiscal_periods
+        from .fiscal_periods_review import review_fiscal_periods
 
         result = review_fiscal_periods(fetch=args.fetch)
     elif args.command == "review-versions":
@@ -163,7 +163,7 @@ def run_command(args):
 
         result = review_preferred_equity(fetch_missing=args.fetch)
     elif args.command == "review-sic-codes":
-        from .sic_codes import review_sic_codes
+        from .sic_codes_review import review_sic_codes
 
         result = review_sic_codes()
     elif args.command == "check-documents":

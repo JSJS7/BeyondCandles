@@ -3,7 +3,8 @@
 import unittest
 from decimal import Decimal
 
-from app.data_pipeline.dividend_audit import (
+from app.data_pipeline.price_adjustments import cash_adjustment
+from app.data_pipeline.price_audit import (
     audit_company,
     checked_query_parts,
     close_pair_dates,
@@ -15,7 +16,6 @@ from app.data_pipeline.dividend_audit import (
     traded_price_factor,
     vendor_events,
 )
-from app.data_pipeline.price_adjustments import cash_adjustment
 
 NO_RULES = {"actions": [], "excluded_vendor_events": []}
 CLOSE = Decimal(100)

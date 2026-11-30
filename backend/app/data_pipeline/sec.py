@@ -1,89 +1,29 @@
 """Extract, audit and import reported SEC facts for the frozen company catalogue."""
 
-import hashlib
-import json
-import time
 from collections import Counter, defaultdict
-from datetime import date
-from decimal import Decimal
-from typing import cast
-from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from datetime import datetime, timezone
+from itertools import pairwise
 
 from sqlalchemy import bindparam, select
 from sqlalchemy.dialects.postgresql import insert
 
-from app.annual_financials import ANNUAL_REPORT_FORMS
-from app.automatic_metrics import (
-    AUTOMATIC_METRICS,
-    BALANCE_METRICS,
-    COVER_SHARE_METRIC,
-    SHARE_METRIC,
+from app.annual_financials import annual_periods
+from app.data_pipeline.eps_review import reviewed_eps_records
+from app.data_pipeline.identifiers import IDENTIFIERS
+from app.data_pipeline.metric_history_build import rebuild_history
+from app.data_pipeline.sec_cache import CACHE
+from app.data_pipeline.sec_catalogue import identifiers, load_all_sec
+from app.data_pipeline.sec_facts import METRICS, WINDOW_YEARS, extract_facts
+from app.data_pipeline.sec_history import (
+    HISTORY_INDEX,
+    history_eligible,
+    prepare_automatic_facts,
+    prepare_company_facts,
+    prepare_report_column_facts,
 )
-from app.data_pipeline.source_files import ROOT, read_json, sha256, write_json
-from app.data_pipeline.validation import number
+from app.data_pipeline.source_files import ROOT, read_json, write_json
+from app.metric_history import version_reviews
 from app.models import Company, FinancialFact
-
-METRICS = {
-    "revenue": (
-        "RevenueFromContractWithCustomerExcludingAssessedTax",
-        "RevenueFromContractWithCustomerIncludingAssessedTax",
-        "Revenues",
-        "SalesRevenueNet",
-        "SalesRevenueGoodsNet",
-        "RegulatedAndUnregulatedOperatingRevenue",
-        "RevenuesNetOfInterestExpense",
-        "RevenuesExcludingInterestAndDividends",
-        "SalesRevenueServicesNet",
-        "RealEstateRevenueNet",
-        "OilAndGasRevenue",
-        "FoodAndBeverageRevenue",
-        "HealthCareOrganizationPatientServiceRevenueLessProvisionForBadDebts",
-    ),
-    "net_income": ("NetIncomeLoss", "ProfitLoss"),
-    "eps_diluted": ("EarningsPerShareDiluted",),
-    "equity": (
-        "StockholdersEquity",
-        "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
-        "PartnersCapital",
-    ),
-    "operating_cash_flow": (
-        "NetCashProvidedByUsedInOperatingActivities",
-        "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations",
-    ),
-}
-# Additional revenue facts are limited to reviewed issuers, not treated as
-# universal revenue synonyms (advisory fees are only a component for many firms).
-REVENUE_SOURCE_TAGS = {
-    "0000072971": ("InterestIncomeExpenseNet", "NoninterestIncome"),
-    "0000036104": ("InterestIncomeExpenseNet", "NoninterestIncome"),
-    "0000927628": ("InterestIncomeExpenseNet", "NoninterestIncome"),
-    "0000092230": ("InterestIncomeExpenseNet", "NoninterestIncome"),
-    "0001404912": ("InvestmentAdvisoryFees",),
-    # Nasdaq tags its revenues less transaction-based expenses as GrossProfit (M51).
-    "0001120193": ("GrossProfit",),
-    # Philip Morris: excise taxes, deducted from FY2015-FY2017 revenues that its filings
-    # still showed including them (data_pipeline/revenue.py, NET_OF_EXCISE_FILINGS).
-    "0001413329": ("ExciseAndSalesTaxes",),
-}
-CACHE = ROOT / "data/raw/sec"
-# Annual periods ending in this window match the Benjaminpo price window.
-WINDOW_START = date(2015, 1, 1)
-WINDOW_END = date(2025, 12, 31)
-WINDOW_YEARS = range(WINDOW_START.year, WINDOW_END.year + 1)
-XBRLI = "{http://www.xbrl.org/2003/instance}"
-XBRLDI = "{http://xbrl.org/2006/xbrldi}"
-XSI = "{http://www.w3.org/2001/XMLSchema-instance}"
-ISO4217 = "http://www.xbrl.org/2003/iso4217"
-
-
-class SecAccessDenied(ValueError):
-    """SEC refused the request (HTTP 403); every concurrent download must stop."""
-
-
-class CacheIntegrityError(ValueError):
-    """A cached SEC file is missing from the cache folder or its bytes changed."""
-
 
 HISTORICAL_IDENTITIES = {
     "XOM": {
@@ -95,240 +35,7 @@ HISTORICAL_IDENTITIES = {
 }
 
 
-def fetch(url, user_agent, json_response=True):
-    for attempt in range(3):
-        try:
-            time.sleep(0.25)  # At most four requests/second, sequentially.
-            with urlopen(
-                Request(
-                    url,
-                    headers={"User-Agent": user_agent, "Accept": "application/json"},
-                ),
-                timeout=45,
-            ) as response:
-                body = response.read(100_000_001)
-                if len(body) > 100_000_000:
-                    raise ValueError("SEC response exceeds the per-file 100 MB guard")
-                if json_response:
-                    json.loads(body)  # Never cache an HTML error response as JSON.
-                return body
-        except HTTPError as exc:
-            if exc.code == 403:
-                raise SecAccessDenied(
-                    "SEC HTTP 403; request stopped, no bypass attempted"
-                ) from None
-            if exc.code not in (429, 500, 502, 503, 504) or attempt == 2:
-                raise ValueError(
-                    f"SEC HTTP {exc.code}; request stopped, no bypass attempted"
-                ) from None
-        except (URLError, TimeoutError):
-            if attempt == 2:
-                raise ValueError("SEC request failed after three attempts") from None
-        time.sleep(2**attempt)
-    raise RuntimeError("Unreachable")
-
-
-def cache_response(url, user_agent, json_response=True):
-    body = fetch(url, user_agent, json_response)
-    digest = hashlib.sha256(body).hexdigest()
-    path = CACHE / (digest + (".json" if json_response else ".htm"))
-    if not path.exists() or sha256(path) != digest:
-        path.write_bytes(body)
-    return {"url": url, "sha256": digest, "file": path.name}
-
-
-def usd_unit_ids(root, namespaces):
-    """IDs of the instance units that are exactly iso4217:USD (not per share)."""
-    units = set()
-    for unit in root.findall(XBRLI + "unit"):
-        measures = unit.findall(XBRLI + "measure")
-        if len(unit) != 1 or len(measures) != 1:
-            continue
-        prefix, _, name = (measures[0].text or "").strip().partition(":")
-        if name == "USD" and namespaces.get(prefix) == ISO4217:
-            units.add(unit.attrib["id"])
-    return units
-
-
-def period_kind(start, end, instant=False):
-    if instant:
-        return "instant"
-    days = (end - start).days + 1
-    if 70 <= days <= 120:
-        return "quarter"
-    if 150 <= days <= 210:
-        return "six_months_ytd"
-    if 240 <= days <= 310:
-        return "nine_months_ytd"
-    if 330 <= days <= 380:
-        return "annual"
-    return "other_duration"
-
-
-def extract_facts(body, metrics=None):
-    facts = []
-    warnings = []
-    seen = {}
-    taxonomy = body.get("facts", {}).get("us-gaap", {})
-    for metric, tags in (METRICS if metrics is None else metrics).items():
-        if metric == "revenue":
-            tags = tags + REVENUE_SOURCE_TAGS.get(
-                str(body.get("cik", "")).zfill(10), ()
-            )
-        expected_unit = "USD"
-        if metric == "eps_diluted":
-            expected_unit = "USD/shares"
-        elif metric == SHARE_METRIC:
-            expected_unit = "shares"
-        for tag in tags:
-            units = taxonomy.get(tag, {}).get("units", {})
-            for unit, items in units.items():
-                if unit != expected_unit:
-                    warnings.append(f"Skipped non-target unit {tag}: {unit}")
-                    continue
-                for fact in items:
-                    if not str(WINDOW_START) <= fact["end"] <= str(
-                        WINDOW_END
-                    ) or fact.get("form") not in (
-                        "10-K",
-                        "10-K/A",
-                        "10-Q",
-                        "10-Q/A",
-                        "20-F",
-                        "20-F/A",
-                        "40-F",
-                        "40-F/A",
-                    ):
-                        continue
-                    end = date.fromisoformat(fact["end"])
-                    filed = date.fromisoformat(fact["filed"])
-                    instant = metric == "equity" or metric in BALANCE_METRICS
-                    if not instant and not fact.get("start"):
-                        warnings.append(f"Missing start: {tag} {fact.get('accn')}")
-                        continue
-                    start = end if instant else date.fromisoformat(fact["start"])
-                    if start > end or filed < end:
-                        raise ValueError(f"Invalid SEC dates: {tag} {fact['accn']}")
-                    value = number(str(fact["val"]), tag)
-                    if (
-                        abs(value) >= Decimal("1e28")
-                        or cast(int, value.as_tuple().exponent) < -10
-                    ):
-                        raise ValueError(f"SEC value exceeds NUMERIC(38,10): {tag}")
-                    row = {
-                        "metric": metric,
-                        "taxonomy": "us-gaap",
-                        "tag": tag,
-                        "unit": unit,
-                        "value": value,
-                        "period_start": start,
-                        "period_end": end,
-                        "filed": filed,
-                        "accession": fact["accn"],
-                        "form": fact["form"],
-                        "fiscal_period": fact.get("fp"),
-                        "period_kind": period_kind(start, end, instant),
-                    }
-                    key = (tag, unit, start, end, row["accession"])
-                    if key in seen:
-                        # Frame/fiscal-year labels may differ on identical reported facts.
-                        if any(
-                            seen[key][k] != row[k] for k in ("value", "filed", "form")
-                        ):
-                            raise ValueError(
-                                f"Ambiguous values inside one filing: {key}"
-                            )
-                        continue
-                    seen[key] = row
-                    facts.append(row)
-    return facts, sorted(set(warnings))
-
-
-def filing_years(taxonomy):
-    """Return {accession: (start, end)}, the fiscal year each annual report is for.
-
-    A report repeats earlier years too; its own year is the annual period ending last
-    before the filing. Later periods are forecasts, such as tax benefits expected in the
-    next year (PG's report for FY2019). The facts of that year agree on its start, so
-    the most frequent start is taken.
-    """
-    periods_by_accession = defaultdict(Counter)
-    for tag_facts in taxonomy.values():
-        for items in tag_facts.get("units", {}).values():
-            for fact in items:
-                if fact.get("form") not in ANNUAL_REPORT_FORMS:
-                    continue
-                if not fact.get("start"):
-                    continue
-                if fact["end"] > fact["filed"]:
-                    continue
-                start = date.fromisoformat(fact["start"])
-                end = date.fromisoformat(fact["end"])
-                if period_kind(start, end) == "annual":
-                    periods_by_accession[fact["accn"]][(start, end)] += 1
-    years = {}
-    for accession, counts in periods_by_accession.items():
-        last_end = max(end for _, end in counts)
-        last_periods = [period for period in counts if period[1] == last_end]
-        last_periods.sort(key=lambda period: (-counts[period], period[0]))
-        years[accession] = last_periods[0]
-    return years
-
-
-def cover_share_facts(body):
-    """Cover share counts of annual reports, each as a fact of the report's fiscal year.
-
-    The cover states the shares outstanding on a day shortly before the filing. A cover
-    tagged with several days (ADSK 2020 also tags 31.07.2019) counts with its latest day
-    up to the filing. A report with no annual period of its own, such as an amendment
-    of the cover alone, gives no fact.
-    """
-    tag = AUTOMATIC_METRICS[COVER_SHARE_METRIC][0]
-    taxonomies = body.get("facts", {})
-    cover_tag = taxonomies.get("dei", {}).get(tag, {})
-    covers = cover_tag.get("units", {}).get("shares", [])
-    latest_by_accession = {}
-    for fact in covers:
-        if fact.get("form") not in ANNUAL_REPORT_FORMS:
-            continue
-        if fact["end"] > fact["filed"]:
-            continue
-        current = latest_by_accession.get(fact["accn"])
-        if current is None or fact["end"] > current["end"]:
-            latest_by_accession[fact["accn"]] = fact
-        elif fact["end"] == current["end"] and fact["val"] != current["val"]:
-            raise ValueError(f"Ambiguous cover share counts: {fact['accn']}")
-    years = filing_years(taxonomies.get("us-gaap", {}))
-    facts = []
-    for accession, fact in sorted(latest_by_accession.items()):
-        if accession not in years:
-            continue
-        start, end = years[accession]
-        if not WINDOW_START <= end <= WINDOW_END:
-            continue
-        facts.append(
-            {
-                "metric": COVER_SHARE_METRIC,
-                "taxonomy": "dei",
-                "tag": tag,
-                "unit": "shares",
-                "value": number(str(fact["val"]), tag),
-                "period_start": start,
-                "period_end": end,
-                "filed": date.fromisoformat(fact["filed"]),
-                "accession": accession,
-                "form": fact["form"],
-                "fiscal_period": fact.get("fp"),
-                "period_kind": "annual",
-            }
-        )
-    return facts
-
-
 def audit_sec():
-    from .sec_catalogue import identifiers, load_all_sec
-    from .sec_history import HISTORY_INDEX, prepare_company_facts
-
     issuers = identifiers()
     history_index = (
         read_json(HISTORY_INDEX) if HISTORY_INDEX.exists() else {"issuers": {}}
@@ -448,16 +155,6 @@ def fact_key(fact):
 
 def prepare_all_company_facts():
     """Return the facts the cached SEC files and rules define, by company."""
-    from app.metric_history import version_reviews
-
-    from .eps import reviewed_eps_records
-    from .sec_catalogue import identifiers, load_all_sec
-    from .sec_history import (
-        HISTORY_INDEX,
-        prepare_automatic_facts,
-        prepare_company_facts,
-        prepare_report_column_facts,
-    )
 
     issuers = identifiers()
     history_index = (
@@ -557,9 +254,6 @@ def verify_stored_facts(connection):
 def import_sec():
     from app.database import engine, lock_data_imports
 
-    from .metric_history import rebuild_history
-    from .sec_history import history_eligible
-
     prepared = prepare_all_company_facts()
     summary = {}
     with engine.begin() as connection:
@@ -637,3 +331,81 @@ def import_sec():
         # The derived point-in-time history must never describe other facts.
         history = rebuild_history(connection)
     return {"companies": summary, "history": history}
+
+
+def needs_period_review(period_count, missing, overlaps, unverified):
+    """Flag overlapping, unlabelled or missing annual periods of one company.
+
+    A missing fiscal-year label is accepted only with one period per window year: a
+    company whose fiscal year ends early in the next calendar year (e.g. HD) labels
+    every period one year earlier, so its last window year has no label of its own.
+    """
+    has_gap = bool(missing) and period_count < len(WINDOW_YEARS)
+    return bool(overlaps or unverified or has_gap)
+
+
+def audit_history():
+    """Screen the frozen catalogue; report scope limits and unresolved period issues."""
+
+    issuers = identifiers()
+    document = read_json(IDENTIFIERS)
+    index = read_json(HISTORY_INDEX) if HISTORY_INDEX.exists() else {"issuers": {}}
+    _, companies = load_all_sec()
+    report = {
+        "status": "screened",
+        "reviewed_at": datetime.now(timezone.utc).isoformat(),
+        "scope": "All selected issuers screened for name history, annual gaps and overlapping periods; this is not a certification of every historical corporate action.",
+        "deferred": document.get("history_review", {}).get("deferred", {}),
+        "companies": {},
+    }
+    totals = Counter()
+    for ticker, (entry, body) in companies:
+        history = issuers[ticker].get("history")
+        facts = prepare_company_facts(entry, body, history, index)
+        eligible = [fact for fact in facts if fact["history_eligible"]]
+        periods = annual_periods(eligible)
+        submission = read_json(CACHE / entry["submissions"]["file"])
+        unverified = any(period.fiscal_year is None for period in periods)
+        fiscal_years = {
+            period.fiscal_year for period in periods if period.fiscal_year is not None
+        }
+        missing = None if unverified else sorted(set(WINDOW_YEARS) - fiscal_years)
+        chronological = sorted(periods, key=lambda period: period.period_end)
+        overlaps = []
+        for earlier, later in pairwise(chronological):
+            if later.period_start <= earlier.period_end:
+                overlaps.append(
+                    [
+                        str(earlier.period_end),
+                        str(later.period_start),
+                        str(later.period_end),
+                    ]
+                )
+        needs_review = needs_period_review(len(periods), missing, overlaps, unverified)
+        status = "needs_review" if needs_review else "screened"
+        if history and history["status"] == "needs_review":
+            status = "needs_review"
+        if ticker in report["deferred"]:
+            status = "deferred_period_review"
+        report["companies"][ticker] = {
+            "status": status,
+            "cik": entry["cik"],
+            "former_names": submission.get("formerNames", []),
+            "note": history["note"] if history else None,
+            "source_facts": len(facts),
+            "history_facts": len(eligible),
+            "excluded_facts": len(facts) - len(eligible),
+            "annual_periods": len(periods),
+            "fiscal_years": sorted(fiscal_years),
+            "missing_fiscal_years": missing,
+            "unverified_fiscal_years": unverified,
+            "overlapping_periods": overlaps,
+        }
+        totals[status] += 1
+        totals["source_facts"] += len(facts)
+        totals["history_facts"] += len(eligible)
+    report["totals"] = dict(totals)
+    if totals["needs_review"]:
+        report["status"] = "needs_review"
+    write_json(ROOT / "data/processed/sec-history-report.json", report)
+    return report

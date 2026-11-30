@@ -14,6 +14,8 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 from zipfile import ZipFile
 
+from app.data_pipeline.corporate_actions import correct_spin_off
+from app.data_pipeline.price_adjustments import apply_adjustments
 from app.data_pipeline.source_files import (
     ROOT,
     SELECTION,
@@ -22,6 +24,7 @@ from app.data_pipeline.source_files import (
     write_json,
 )
 from app.data_pipeline.validation import FIELDS, PRICE_COLUMNS, validate_price
+from app.eps_splits import has_vendor_event, split_rules
 
 CANDIDATE = ROOT / "data/benjaminpo-v81.json"
 RAW = ROOT / "data/raw/benjaminpo-v81"
@@ -448,8 +451,6 @@ def correct_missing_dividends(rows, policy, ticker):
     apply_adjustments refuses an ex-date where the vendor already has a factor change,
     so a dividend is never counted twice.
     """
-    from .price_adjustments import apply_adjustments
-
     rule = policy["companies"][ticker]
     if rule["status"] != "reviewed" or rule["method"] != "missing_cash_dividends":
         raise ValueError(f"Unapproved {ticker} missing-dividend correction")
@@ -499,8 +500,6 @@ def correct_dividend_changes(rows, policy, ticker):
     Every file a review relies on is pinned, and apply_adjustments refuses an event the
     vendor's series does not show, so a review cannot apply to changed data.
     """
-    from .price_adjustments import apply_adjustments
-
     rule = policy["dividend_changes"][ticker]
     if rule["status"] != "reviewed":
         raise ValueError(f"Unapproved {ticker} dividend change")
@@ -538,9 +537,6 @@ def correct_share_exchange(rows, policy, ticker):
     The ratio and its evidence live in data/eps-split-rules.json, the action without a
     vendor event that EPS and valuation prices use too; this rule must repeat it exactly.
     """
-    from app.eps_splits import has_vendor_event, split_rules
-
-    from .price_adjustments import apply_adjustments
 
     rule = policy["share_exchanges"][ticker]
     if rule["status"] != "reviewed":
@@ -568,8 +564,6 @@ def correct_share_exchange(rows, policy, ticker):
 
 def correct_avgo(rows, manifest):
     """Rebuild verified cash adjustments while retaining the vendor's final anchor."""
-    from .price_adjustments import apply_adjustments
-
     review = manifest["reviews"]["AVGO"]
     policy = cash_adjustment_policy(manifest)
     rule = policy["companies"]["AVGO"]
@@ -645,8 +639,6 @@ def prepare_prices(*, require_reviewed=False):
                 if ticker == "AVGO":
                     changed[ticker] = correct_avgo(rows, manifest)
                 if ticker in SPIN_OFF_REVIEWS:
-                    from .corporate_actions import correct_spin_off
-
                     review = manifest["reviews"][ticker]
                     before = event_summary(rows, review["ex_date"])
                     if review["status"] == "reviewed":

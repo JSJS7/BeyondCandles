@@ -5,6 +5,7 @@ import csv
 from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
 
+from app.data_pipeline.benjaminpo import CANDIDATE, prepare_prices
 from app.data_pipeline.source_files import MANIFEST, read_json
 from app.data_pipeline.validation import FIELDS
 from app.models import Company
@@ -12,8 +13,6 @@ from app.models import Company
 
 def validate_prices():
     """Prepare only the active, fully reviewed Benjaminpo snapshot."""
-    from .benjaminpo import CANDIDATE, prepare_prices
-
     manifest = read_json(MANIFEST)
     if manifest.get("id") != "kaggle-benjaminpo-v81":
         raise ValueError("Only the pinned Benjaminpo price source is supported")

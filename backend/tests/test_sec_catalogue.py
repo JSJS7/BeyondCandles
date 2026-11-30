@@ -7,11 +7,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from app.data_pipeline.sec_catalogue import (
-    fetch_all_sec,
-    load_all_sec,
-    verify_submission,
-)
+from app.data_pipeline.identifiers import verify_submission
+from app.data_pipeline.sec_catalogue import fetch_all_sec, load_all_sec
 from app.data_pipeline.source_files import sha256
 from app.schemas.stock import AnnualMetric
 
@@ -33,7 +30,7 @@ class CatalogueCacheTests(unittest.TestCase):
                 "evidence": None,
             }
         self.patches = [
-            patch("app.data_pipeline.sec_catalogue.CACHE", self.cache),
+            patch("app.data_pipeline.sec_cache.CACHE", self.cache),
             patch(
                 "app.data_pipeline.sec_catalogue.ALL_INDEX",
                 self.cache / "all-index.json",
@@ -49,7 +46,7 @@ class CatalogueCacheTests(unittest.TestCase):
             # lacks, so without this a run outside the author's machine would call SEC.
             # The test of that step replaces it with its own patch.
             patch(
-                "app.data_pipeline.sec_history.fetch_history_sources", return_value=0
+                "app.data_pipeline.sec_catalogue.fetch_history_sources", return_value=0
             ),
         ]
         for item in self.patches:
@@ -191,7 +188,7 @@ class CatalogueCacheTests(unittest.TestCase):
         with (
             patch("app.data_pipeline.sec_catalogue.cached", side_effect=download),
             patch(
-                "app.data_pipeline.sec_history.fetch_history_sources",
+                "app.data_pipeline.sec_catalogue.fetch_history_sources",
                 side_effect=ValueError("Predecessor HTTP 503"),
             ),
         ):
@@ -205,7 +202,7 @@ class CatalogueCacheTests(unittest.TestCase):
         with (
             patch("app.data_pipeline.sec_catalogue.cached", side_effect=download),
             patch(
-                "app.data_pipeline.sec_history.fetch_history_sources", return_value=1
+                "app.data_pipeline.sec_catalogue.fetch_history_sources", return_value=1
             ) as predecessors,
         ):
             self.assertEqual(fetch_all_sec()["predecessors"], 1)

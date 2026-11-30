@@ -7,13 +7,12 @@ from decimal import Decimal
 from html import escape
 from time import sleep
 
-from app.data_pipeline.revenue import (
-    EVIDENCE_INDEX as INCOME_EVIDENCE,
-)
-from app.data_pipeline.revenue import download_evidence
-from app.data_pipeline.sec import CACHE, XSI
-from app.data_pipeline.sec_cache import cached
-from app.data_pipeline.sec_catalogue import identifiers, load_all_sec, verify_reference
+from app.annual_financials import annual_periods
+from app.data_pipeline.income_statements import EVIDENCE_INDEX as INCOME_EVIDENCE
+from app.data_pipeline.income_statements import download_evidence
+from app.data_pipeline.sec_cache import CACHE, cached, verify_reference
+from app.data_pipeline.sec_catalogue import identifiers, load_all_sec
+from app.data_pipeline.sec_facts import XSI
 from app.data_pipeline.sec_history import HISTORY_INDEX, prepare_company_facts
 from app.data_pipeline.sec_statements import (
     NoUniqueStatementRow,
@@ -267,8 +266,6 @@ def choose_positions(positions, has_discontinued):
 
 def cash_flow_tasks():
     """Use the frozen raw cache and annual periods, independently of prior cash-flow approvals."""
-    from app.annual_financials import annual_periods
-
     issuers = identifiers()
     history = read_json(HISTORY_INDEX)
     calendar = fiscal_rules()
@@ -522,10 +519,8 @@ def review_cash_flow(fetch=False):
             evidence[key] = {**previous.get(key, {}), **evidence.get(key, {})}
     if fetch:
         download_evidence(
-            issuers,
-            history,
+            jobs,
             evidence,
-            extra_jobs=jobs,
             statement_selector=evidence_files,
             evidence_path=EVIDENCE_INDEX,
         )

@@ -6,7 +6,7 @@ from decimal import Decimal, InvalidOperation
 from html.parser import HTMLParser
 from typing import Any, cast
 
-from app.data_pipeline.revenue_facts import CUSTOM_REVENUE_TAGS
+from app.data_pipeline.sec_facts import CUSTOM_REVENUE_TAGS
 
 # Exact face-statement labels. Unknown wording and unreviewed custom concepts fail closed.
 

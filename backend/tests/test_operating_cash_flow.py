@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from helpers import reported_fact
 
-from app.data_pipeline.operating_cash_flow import (
+from app.data_pipeline.operating_cash_flow_review import (
     cash_flow_files,
     cash_positions,
     choose_positions,
@@ -773,7 +773,7 @@ class ReviewedCashFlowResolutionTests(unittest.TestCase):
             self.proof_reference["url"]: self.proof_path,
         }
         verifier = patch(
-            "app.data_pipeline.operating_cash_flow.verify_reference",
+            "app.data_pipeline.operating_cash_flow_review.verify_reference",
             side_effect=lambda ref: paths[ref["url"]],
         )
         verifier.start()
@@ -874,14 +874,15 @@ class ReviewedCashFlowEvidenceTests(unittest.TestCase):
         """Rebuilding an existing audit must reuse its immutable local sources."""
         with (
             patch(
-                "app.data_pipeline.operating_cash_flow.read_json",
+                "app.data_pipeline.operating_cash_flow_review.read_json",
                 return_value=self.document(),
             ),
             patch(
-                "app.data_pipeline.operating_cash_flow.sha256", return_value="selection"
+                "app.data_pipeline.operating_cash_flow_review.sha256",
+                return_value="selection",
             ),
-            patch("app.data_pipeline.operating_cash_flow.verify_reference"),
-            patch("app.data_pipeline.operating_cash_flow.cached") as download,
+            patch("app.data_pipeline.operating_cash_flow_review.verify_reference"),
+            patch("app.data_pipeline.operating_cash_flow_review.cached") as download,
         ):
             cases = reviewed_exceptions(fetch=True)
         self.assertIn(KEY, cases)
@@ -891,19 +892,20 @@ class ReviewedCashFlowEvidenceTests(unittest.TestCase):
         """A changed SEC response must invalidate a pinned review instead of replacing its expected hash."""
         with (
             patch(
-                "app.data_pipeline.operating_cash_flow.read_json",
+                "app.data_pipeline.operating_cash_flow_review.read_json",
                 return_value=self.document(),
             ),
             patch(
-                "app.data_pipeline.operating_cash_flow.sha256", return_value="selection"
+                "app.data_pipeline.operating_cash_flow_review.sha256",
+                return_value="selection",
             ),
             patch(
-                "app.data_pipeline.operating_cash_flow.verify_reference",
+                "app.data_pipeline.operating_cash_flow_review.verify_reference",
                 side_effect=OSError("Missing cache"),
             ),
-            patch("app.data_pipeline.operating_cash_flow.sleep"),
+            patch("app.data_pipeline.operating_cash_flow_review.sleep"),
             patch(
-                "app.data_pipeline.operating_cash_flow.cached",
+                "app.data_pipeline.operating_cash_flow_review.cached",
                 return_value={"sha256": "changed"},
             ),
         ):

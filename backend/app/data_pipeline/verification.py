@@ -7,7 +7,14 @@ from decimal import Decimal
 
 from sqlalchemy import inspect, text
 
+from app.annual_financials import METRIC_NAMES
+from app.data_pipeline.metric_history_build import (
+    current_cell_statuses,
+    history_fingerprint,
+    verify_history,
+)
 from app.data_pipeline.prices import validate_prices
+from app.data_pipeline.sec import verify_stored_facts
 from app.data_pipeline.source_files import ROOT
 from app.data_pipeline.validation import FIELDS
 
@@ -53,13 +60,6 @@ def inspect_db():
 
 
 def verify_db():
-    from app.annual_financials import METRIC_NAMES
-    from app.data_pipeline.metric_history import (
-        current_cell_statuses,
-        history_fingerprint,
-        verify_history,
-    )
-    from app.data_pipeline.sec import verify_stored_facts
     from app.database import engine
 
     path, _, validated = validate_prices()

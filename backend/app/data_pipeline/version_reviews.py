@@ -17,25 +17,29 @@ from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
 
 from app.annual_financials import ANNUAL_REPORT_FORMS, annual_periods
-from app.data_pipeline import equity as equity_review
-from app.data_pipeline import operating_cash_flow as cash_flow_review
-from app.data_pipeline.eps import CLASS_MEMBERS, eps_position, instance_eps
-from app.data_pipeline.eps import EVIDENCE_INDEX as EPS_EVIDENCE
-from app.data_pipeline.net_income import (
+from app.data_pipeline import equity_review
+from app.data_pipeline import operating_cash_flow_review as cash_flow_review
+from app.data_pipeline.eps_review import CLASS_MEMBERS, eps_position, instance_eps
+from app.data_pipeline.eps_review import EVIDENCE_INDEX as EPS_EVIDENCE
+from app.data_pipeline.income_statements import EVIDENCE_INDEX as INCOME_EVIDENCE
+from app.data_pipeline.income_statements import download_evidence, issuer_income_files
+from app.data_pipeline.net_income_review import (
     ISSUER_SUPPORTING_TAGS,
     NCI_TAGS,
     SUPPORTING_TAGS,
-    issuer_income_files,
     position,
     verify_exception,
 )
-from app.data_pipeline.revenue import (
-    EVIDENCE_INDEX as INCOME_EVIDENCE,
+from app.data_pipeline.revenue_facts import instance_facts
+from app.data_pipeline.revenue_review import verify_filing_period
+from app.data_pipeline.sec_cache import (
+    CacheIntegrityError,
+    SecAccessDenied,
+    cache_instance,
+    verify_reference,
 )
-from app.data_pipeline.revenue import download_evidence, verify_filing_period
-from app.data_pipeline.revenue_facts import cache_instance, instance_facts
-from app.data_pipeline.sec import CacheIntegrityError, SecAccessDenied, extract_facts
-from app.data_pipeline.sec_catalogue import identifiers, load_all_sec, verify_reference
+from app.data_pipeline.sec_catalogue import identifiers, load_all_sec
+from app.data_pipeline.sec_facts import extract_facts
 from app.data_pipeline.sec_history import (
     HISTORY_INDEX,
     history_eligible,
@@ -974,13 +978,11 @@ def fetch_evidence(tasks, issuers, history, indexes):
         else:
             equity_jobs.add((task.source, equity_kind(task)))
     if income_jobs:
-        download_evidence(issuers, history, indexes["income"], extra_jobs=income_jobs)
+        download_evidence(income_jobs, indexes["income"])
     if cash_flow_jobs:
         download_evidence(
-            issuers,
-            history,
+            cash_flow_jobs,
             indexes["cash_flow"],
-            extra_jobs=cash_flow_jobs,
             statement_selector=cash_flow_review.evidence_files,
             evidence_path=cash_flow_review.EVIDENCE_INDEX,
         )

@@ -234,7 +234,7 @@ class DatabaseImportTests(unittest.TestCase):
             with (
                 patch("app.database.engine", self.db),
                 patch(
-                    "app.data_pipeline.sec_catalogue.load_all_sec",
+                    "app.data_pipeline.sec.load_all_sec",
                     side_effect=lambda: (
                         {},
                         iter([("AAPL", (entry, SecTests().body()))]),
@@ -249,7 +249,7 @@ class DatabaseImportTests(unittest.TestCase):
             with (
                 patch("app.database.engine", self.db),
                 patch(
-                    "app.data_pipeline.sec_catalogue.load_all_sec",
+                    "app.data_pipeline.sec.load_all_sec",
                     side_effect=lambda: (
                         {},
                         iter([("AAPL", (refreshed, SecTests().body()))]),
@@ -266,7 +266,7 @@ class DatabaseImportTests(unittest.TestCase):
             with (
                 patch("app.database.engine", self.db),
                 patch(
-                    "app.data_pipeline.sec_catalogue.load_all_sec",
+                    "app.data_pipeline.sec.load_all_sec",
                     side_effect=lambda: ({}, iter([("AAPL", (entry, changed_facts))])),
                 ),
             ):
@@ -276,7 +276,7 @@ class DatabaseImportTests(unittest.TestCase):
             with (
                 patch("app.database.engine", self.db),
                 patch(
-                    "app.data_pipeline.sec_catalogue.load_all_sec",
+                    "app.data_pipeline.sec.load_all_sec",
                     return_value=({}, iter([("AAPL", (entry, SecTests().body()))])),
                 ),
             ):
@@ -294,7 +294,7 @@ class DatabaseImportTests(unittest.TestCase):
             with (
                 patch("app.database.engine", self.db),
                 patch(
-                    "app.data_pipeline.sec_catalogue.load_all_sec",
+                    "app.data_pipeline.sec.load_all_sec",
                     return_value=({}, iter(selection)),
                 ),
             ):
@@ -357,18 +357,16 @@ class DatabaseImportTests(unittest.TestCase):
             with (
                 patch("app.database.engine", self.db),
                 patch(
-                    "app.data_pipeline.sec_catalogue.load_all_sec",
+                    "app.data_pipeline.sec.load_all_sec",
                     side_effect=lambda: (
                         {},
                         iter([("AAPL", (entry, SecTests().body()))]),
                     ),
                 ),
-                patch(
-                    "app.data_pipeline.sec_catalogue.identifiers", return_value=approved
-                ),
-                patch("app.data_pipeline.sec_history.HISTORY_INDEX", index),
+                patch("app.data_pipeline.sec.identifiers", return_value=approved),
+                patch("app.data_pipeline.sec.HISTORY_INDEX", index),
                 patch("app.data_pipeline.sec_history.CACHE", cache),
-                patch("app.data_pipeline.sec_catalogue.CACHE", cache),
+                patch("app.data_pipeline.sec_cache.CACHE", cache),
             ):
                 self.assertEqual(import_sec()["companies"]["AAPL"]["inserted"], 2)
                 repeated = import_sec()["companies"]["AAPL"]
@@ -408,7 +406,7 @@ class DatabaseImportTests(unittest.TestCase):
                     ("MISSING", (entry, SecTests().body())),
                 ]
                 with patch(
-                    "app.data_pipeline.sec_catalogue.load_all_sec",
+                    "app.data_pipeline.sec.load_all_sec",
                     return_value=({}, iter(selection)),
                 ):
                     with self.assertRaisesRegex(

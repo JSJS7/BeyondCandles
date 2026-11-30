@@ -437,7 +437,7 @@ class StockApiTests(unittest.TestCase):
             )
 
     def build_history(self):
-        from app.data_pipeline.metric_history import rebuild_history
+        from app.data_pipeline.metric_history_build import rebuild_history
 
         with self.database.begin() as connection:
             rebuild_history(connection)
@@ -484,7 +484,7 @@ class StockApiTests(unittest.TestCase):
         Real case (29.10.2026): versions built before the number format changed kept
         "-33.0000000000" while the latest view served "-33".
         """
-        from app.data_pipeline.metric_history import (
+        from app.data_pipeline.metric_history_build import (
             history_fingerprint,
             verify_history,
         )
@@ -577,7 +577,7 @@ class StockApiTests(unittest.TestCase):
         a reviewed value counts as known.
         """
         from app.annual_financials import METRIC_NAMES
-        from app.data_pipeline.metric_history import history_fingerprint
+        from app.data_pipeline.metric_history_build import history_fingerprint
         from app.models import AnnualMetricVersion, FinancialFact
 
         self.insert_restated_income()
@@ -681,7 +681,7 @@ class StockApiTests(unittest.TestCase):
 
     def test_current_cell_status_uses_the_latest_version(self):
         """An unconfirmed earlier version is allowed; an unready latest one is not."""
-        from app.data_pipeline.metric_history import current_cell_statuses
+        from app.data_pipeline.metric_history_build import current_cell_statuses
         from app.models import AnnualMetricVersion
 
         self.insert_restated_income()

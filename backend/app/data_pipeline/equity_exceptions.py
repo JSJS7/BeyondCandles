@@ -4,7 +4,7 @@ import re
 from decimal import Decimal
 from html.parser import HTMLParser
 
-from app.data_pipeline.sec_catalogue import verify_reference
+from app.data_pipeline.sec_cache import verify_reference
 from app.data_pipeline.sec_statements import displayed_amount, normalized_label
 from app.data_pipeline.source_files import ROOT, SELECTION, read_json, sha256
 from app.fact_identity import variants_fingerprint

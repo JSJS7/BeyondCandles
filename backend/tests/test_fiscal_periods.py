@@ -10,7 +10,7 @@ from unittest.mock import patch
 from helpers import reported_fact
 
 from app.annual_financials import annual_periods
-from app.data_pipeline.fiscal_periods import (
+from app.data_pipeline.fiscal_periods_review import (
     cover_filename,
     label_candidates,
     parse_cover,
@@ -66,7 +66,7 @@ class FiscalCoverTests(unittest.TestCase):
 
     def test_stale_cover_year_requires_the_original_heading_and_matching_hash(self):
         """Correct the reviewed HON year only with its original annual-report evidence."""
-        from app.data_pipeline.fiscal_periods import verified_cover
+        from app.data_pipeline.fiscal_periods_review import verified_cover
         from app.data_pipeline.source_files import sha256
 
         with TemporaryDirectory(prefix="beyondcandles-stale-year-") as directory:
@@ -92,7 +92,7 @@ class FiscalCoverTests(unittest.TestCase):
                     "url": "https://www.sec.gov/annual",
                 },
             }
-            with patch("app.data_pipeline.sec_catalogue.CACHE", root):
+            with patch("app.data_pipeline.sec_cache.CACHE", root):
                 result = verified_cover("0000773840:0000773840-22-000018", entry)
                 self.assertEqual(result["fiscal_year"], 2021)
                 report.write_text("corrupt", encoding="utf-8")
@@ -101,7 +101,7 @@ class FiscalCoverTests(unittest.TestCase):
 
     def test_kroger_uses_the_explicit_fiscal_names_in_its_report(self):
         """KR calls the year ending February 2024 FY2023; its tagged 2024 is not the label."""
-        from app.data_pipeline.fiscal_periods import verified_cover
+        from app.data_pipeline.fiscal_periods_review import verified_cover
         from app.data_pipeline.source_files import sha256
 
         with TemporaryDirectory(prefix="beyondcandles-kroger-year-") as directory:
@@ -129,7 +129,7 @@ class FiscalCoverTests(unittest.TestCase):
                     "url": "https://www.sec.gov/annual",
                 },
             }
-            with patch("app.data_pipeline.sec_catalogue.CACHE", root):
+            with patch("app.data_pipeline.sec_cache.CACHE", root):
                 result = verified_cover("0000056873:0001558370-24-004603", entry)
             self.assertEqual(
                 result, {"fiscal_year": 2023, "document_end": "2024-02-03"}
@@ -193,7 +193,7 @@ class FiscalCoverTests(unittest.TestCase):
                     }
                 }
             }
-            with patch("app.data_pipeline.sec_catalogue.CACHE", root):
+            with patch("app.data_pipeline.sec_cache.CACHE", root):
                 labels = label_candidates(body, "0000200406", evidence)
             years = {
                 end: labels[period_key("0000200406", start, end)][0]["fiscal_year"]
@@ -319,7 +319,7 @@ class FiscalPolicyPublicationTests(unittest.TestCase):
         """Build from the official cover rather than fact fy; corrupt cache must not replace policy."""
         import json
 
-        from app.data_pipeline.fiscal_periods import review_fiscal_periods
+        from app.data_pipeline.fiscal_periods_review import review_fiscal_periods
         from app.data_pipeline.source_files import sha256
 
         with TemporaryDirectory(prefix="beyondcandles-fiscal-policy-") as directory:
@@ -371,24 +371,26 @@ class FiscalPolicyPublicationTests(unittest.TestCase):
                 history_eligible=True,
             )
             with (
-                patch("app.data_pipeline.fiscal_periods.COVER_INDEX", index),
-                patch("app.data_pipeline.fiscal_periods.EVIDENCE_INDEX", evidence),
-                patch("app.data_pipeline.fiscal_periods.RULES_PATH", output),
+                patch("app.data_pipeline.fiscal_periods_review.COVER_INDEX", index),
                 patch(
-                    "app.data_pipeline.fiscal_periods.HISTORY_INDEX",
+                    "app.data_pipeline.fiscal_periods_review.EVIDENCE_INDEX", evidence
+                ),
+                patch("app.data_pipeline.fiscal_periods_review.RULES_PATH", output),
+                patch(
+                    "app.data_pipeline.fiscal_periods_review.HISTORY_INDEX",
                     root / "absent.json",
                 ),
-                patch("app.data_pipeline.sec_catalogue.CACHE", root),
+                patch("app.data_pipeline.sec_cache.CACHE", root),
                 patch(
-                    "app.data_pipeline.fiscal_periods.identifiers",
+                    "app.data_pipeline.fiscal_periods_review.identifiers",
                     return_value={"JNJ": {}},
                 ),
                 patch(
-                    "app.data_pipeline.fiscal_periods.load_all_sec",
+                    "app.data_pipeline.fiscal_periods_review.load_all_sec",
                     return_value=({}, [("JNJ", ({"cik": "0000200406"}, body))]),
                 ),
                 patch(
-                    "app.data_pipeline.fiscal_periods.prepare_company_facts",
+                    "app.data_pipeline.fiscal_periods_review.prepare_company_facts",
                     return_value=[fact],
                 ),
             ):

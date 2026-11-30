@@ -13,8 +13,8 @@ from unittest.mock import patch
 from helpers import reported_fact
 
 from app.annual_financials import annual_periods
-from app.data_pipeline.net_income import (
-    issuer_income_files,
+from app.data_pipeline.income_statements import issuer_income_files
+from app.data_pipeline.net_income_review import (
     mastercard_control,
     position,
     review_net_income,
@@ -399,7 +399,7 @@ class NetIncomeEvidenceTests(unittest.TestCase):
             entry = {"parent_income_equity": reference(path)}
             period = SimpleNamespace(period_end=END)
             variants = [value(tag="ProfitLoss", value=Decimal("100000000"))]
-            with patch("app.data_pipeline.sec_catalogue.CACHE", path.parent):
+            with patch("app.data_pipeline.sec_cache.CACHE", path.parent):
                 self.assertTrue(mastercard_control(entry, period, variants))
                 period.period_end = date(2021, 12, 31)
                 self.assertFalse(mastercard_control(entry, period, variants))
@@ -441,20 +441,20 @@ class NetIncomeEvidenceTests(unittest.TestCase):
             company = ("AAPL", ({"cik": "0000320193"}, {}))
             output = root / "policy.json"
             with (
-                patch("app.data_pipeline.net_income.RULES_PATH", output),
-                patch("app.data_pipeline.net_income.SELECTION", selection),
-                patch("app.data_pipeline.revenue.EVIDENCE_INDEX", evidence),
-                patch("app.data_pipeline.sec_catalogue.CACHE", root),
+                patch("app.data_pipeline.net_income_review.RULES_PATH", output),
+                patch("app.data_pipeline.net_income_review.SELECTION", selection),
+                patch("app.data_pipeline.net_income_review.EVIDENCE_INDEX", evidence),
+                patch("app.data_pipeline.sec_cache.CACHE", root),
                 patch(
-                    "app.data_pipeline.sec_catalogue.identifiers",
+                    "app.data_pipeline.net_income_review.identifiers",
                     return_value={"AAPL": {}},
                 ),
                 patch(
-                    "app.data_pipeline.sec_catalogue.load_all_sec",
+                    "app.data_pipeline.net_income_review.load_all_sec",
                     side_effect=lambda: ({}, iter([company])),
                 ),
                 patch(
-                    "app.data_pipeline.sec_history.prepare_company_facts",
+                    "app.data_pipeline.net_income_review.prepare_company_facts",
                     return_value=facts,
                 ),
             ):

@@ -11,7 +11,7 @@ from sqlalchemy import select
 
 from app.annual_financials import annual_periods, reviewed_facts_query
 from app.data_pipeline.benjaminpo import ALIASES
-from app.data_pipeline.sec import CACHE as SEC_CACHE
+from app.data_pipeline.sec_cache import CACHE as SEC_CACHE
 from app.data_pipeline.sec_statements import DocumentText
 from app.data_pipeline.source_files import (
     ROOT,

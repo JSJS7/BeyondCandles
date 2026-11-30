@@ -18,11 +18,9 @@ from app.automatic_metrics import (
     NO_PREFERRED_SHARES,
     PREFERRED_EQUITY_VALUES_PATH,
 )
-from app.data_pipeline.eps import parse_with_scopes
-from app.data_pipeline.revenue_facts import cache_instance
-from app.data_pipeline.sec import XBRLDI, XBRLI, XSI, usd_unit_ids
-from app.data_pipeline.sec_cache import RequestGate
-from app.data_pipeline.sec_catalogue import verify_reference
+from app.data_pipeline.eps_review import parse_with_scopes
+from app.data_pipeline.sec_cache import RequestGate, cache_instance, verify_reference
+from app.data_pipeline.sec_facts import XBRLDI, XBRLI, XSI, usd_unit_ids
 from app.data_pipeline.source_files import read_json, write_json
 
 US_GAAP = "http://fasb.org/us-gaap/"

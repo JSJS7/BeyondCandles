@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from app.data_pipeline.sic_codes import sic_document, sic_entry
+from app.data_pipeline.sic_codes_review import sic_document, sic_entry
 from app.sic_codes import financial_tickers, is_financial_sic
 
 

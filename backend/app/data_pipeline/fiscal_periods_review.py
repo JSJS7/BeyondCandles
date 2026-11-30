@@ -8,11 +8,17 @@ from datetime import date, datetime
 from itertools import pairwise
 
 from app.annual_financials import ANNUAL_REPORT_FORMS
-from app.data_pipeline.revenue import EVIDENCE_INDEX
-from app.data_pipeline.revenue_facts import cache_instance
-from app.data_pipeline.sec import CACHE, METRICS, SecAccessDenied, period_kind
-from app.data_pipeline.sec_cache import RequestGate, cached
-from app.data_pipeline.sec_catalogue import identifiers, load_all_sec, verify_reference
+from app.data_pipeline.income_statements import EVIDENCE_INDEX
+from app.data_pipeline.sec_cache import (
+    CACHE,
+    RequestGate,
+    SecAccessDenied,
+    cache_instance,
+    cached,
+    verify_reference,
+)
+from app.data_pipeline.sec_catalogue import identifiers, load_all_sec
+from app.data_pipeline.sec_facts import METRICS, period_kind
 from app.data_pipeline.sec_history import (
     HISTORY_INDEX,
     prepare_company_facts,

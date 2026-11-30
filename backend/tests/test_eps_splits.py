@@ -14,7 +14,7 @@ from unittest.mock import patch
 from helpers import reported_fact
 
 from app.annual_financials import annual_periods
-from app.data_pipeline.eps_splits import (
+from app.data_pipeline.eps_splits_review import (
     checked_reference,
     verify_comparisons,
     verify_price_continuity,
@@ -613,12 +613,12 @@ class EpsSplitApprovalTests(unittest.TestCase):
 
         The rules file as left by the run is kept in self.written, also after an error.
         """
-        from app.data_pipeline.eps_splits import approve_eps_splits
+        from app.data_pipeline.eps_splits_review import approve_eps_splits
 
         with TemporaryDirectory() as directory:
             path = Path(directory) / "eps-split-rules.json"
             path.write_text(json.dumps(policy), encoding="utf-8")
-            module = "app.data_pipeline.eps_splits"
+            module = "app.data_pipeline.eps_splits_review"
             with (
                 patch(f"{module}.RULES_PATH", path),
                 patch(f"{module}.split_rules", return_value=copy.deepcopy(policy)),

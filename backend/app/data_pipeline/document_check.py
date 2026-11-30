@@ -27,8 +27,7 @@ from sqlalchemy import bindparam, text
 
 from app.annual_financials import METRIC_NAMES
 from app.automatic_metrics import COVER_SHARE_METRIC, largest_tolerated_difference
-from app.data_pipeline.sec import fetch
-from app.data_pipeline.sec_cache import user_agent
+from app.data_pipeline.sec_cache import fetch, user_agent
 from app.data_pipeline.source_files import ROOT, read_json, write_json
 
 EXTRACTS = ROOT / "data/raw/sec-extracts"

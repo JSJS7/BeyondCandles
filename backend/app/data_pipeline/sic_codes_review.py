@@ -7,12 +7,9 @@ file it was read from. A changed cache then shows up as a changed file under --c
 instead of silently moving a company into or out of the financial group.
 """
 
-from app.data_pipeline.sec_catalogue import (
-    ALL_INDEX,
-    identifiers,
-    verify_reference,
-    verify_submission,
-)
+from app.data_pipeline.identifiers import verify_submission
+from app.data_pipeline.sec_cache import verify_reference
+from app.data_pipeline.sec_catalogue import ALL_INDEX, identifiers
 from app.data_pipeline.source_files import ROOT, read_json, write_json
 from app.sic_codes import FINANCIAL_SIC_FIRST, FINANCIAL_SIC_LAST, is_financial_sic
 

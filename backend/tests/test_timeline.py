@@ -252,9 +252,12 @@ class TimelineFilingTests(unittest.TestCase):
         instance = SimpleNamespace(read_bytes=lambda: self.INSTANCE)
 
         with (
-            patch("app.timeline.timeline_rules", return_value=self.RULES),
             patch(
-                "app.data_pipeline.sec_catalogue.verify_reference",
+                "app.data_pipeline.revenue_facts.timeline_rules",
+                return_value=self.RULES,
+            ),
+            patch(
+                "app.data_pipeline.revenue_facts.verify_reference",
                 return_value=instance,
             ),
         ):

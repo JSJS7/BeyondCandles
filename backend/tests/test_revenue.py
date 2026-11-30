@@ -11,7 +11,8 @@ from unittest.mock import patch
 
 from helpers import reported_fact
 
-from app.data_pipeline.revenue import income_statement_files, review_jobs
+from app.data_pipeline.income_statements import income_statement_files
+from app.data_pipeline.revenue_review import review_jobs
 from app.data_pipeline.sec_statements import matches_rendered_value, statement_total
 from app.revenue import period_key, select_revenue
 from app.schemas.stock import FilingValue
@@ -676,7 +677,7 @@ class RevenueEvidenceTests(unittest.TestCase):
         self,
     ):
         """Accept repeated identical issuer totals; reject two different matching definitions."""
-        from app.data_pipeline.revenue import verify_filing_period
+        from app.data_pipeline.revenue_review import verify_filing_period
         from app.data_pipeline.source_files import sha256
 
         with TemporaryDirectory(prefix="beyondcandles-joint-revenue-") as directory:
@@ -715,7 +716,7 @@ class RevenueEvidenceTests(unittest.TestCase):
                 fact["source_cik"], fact["period_start"], fact["period_end"]
             )
             source = (fact["source_cik"], fact["accession"])
-            with patch("app.data_pipeline.sec_catalogue.CACHE", root):
+            with patch("app.data_pipeline.sec_cache.CACHE", root):
                 rule, _ = verify_filing_period(
                     "FIXTURE", period, [fact], source, old, {"filings": {}}, False, {}
                 )
@@ -739,7 +740,7 @@ class RevenueEvidenceTests(unittest.TestCase):
 
     def verified_rule(self, ticker, facts, rows):
         """Run the filing check on one invented income statement."""
-        from app.data_pipeline.revenue import verify_filing_period
+        from app.data_pipeline.revenue_review import verify_filing_period
         from app.data_pipeline.source_files import sha256
 
         with TemporaryDirectory(prefix="beyondcandles-revenue-row-") as directory:
@@ -770,7 +771,7 @@ class RevenueEvidenceTests(unittest.TestCase):
             period = period_key(
                 fact["source_cik"], fact["period_start"], fact["period_end"]
             )
-            with patch("app.data_pipeline.sec_catalogue.CACHE", root):
+            with patch("app.data_pipeline.sec_cache.CACHE", root):
                 rule, _ = verify_filing_period(
                     ticker, period, facts, source, old, {"filings": {}}, False, {}
                 )
@@ -888,7 +889,7 @@ class RevenueEvidenceTests(unittest.TestCase):
         The excise row sits among the costs, below the revenue row. A changed excise
         amount or another filing of the same year is not approved.
         """
-        from app.data_pipeline.revenue import verify_filing_period
+        from app.data_pipeline.revenue_review import verify_filing_period
         from app.data_pipeline.source_files import sha256
 
         with TemporaryDirectory(prefix="beyondcandles-excise-revenue-") as directory:
@@ -948,14 +949,14 @@ class RevenueEvidenceTests(unittest.TestCase):
             restated_later = date(2022, 1, 1)
             restated_earlier = date(2021, 1, 1)
             with (
-                patch("app.data_pipeline.sec_catalogue.CACHE", root),
+                patch("app.data_pipeline.sec_cache.CACHE", root),
                 patch(
-                    "app.data_pipeline.revenue.NET_OF_EXCISE_FILINGS",
+                    "app.data_pipeline.revenue_review.NET_OF_EXCISE_FILINGS",
                     {period: ("original",)},
                 ),
             ):
                 with patch(
-                    "app.data_pipeline.revenue.NET_REVENUE_REPORTED_FROM",
+                    "app.data_pipeline.revenue_review.NET_REVENUE_REPORTED_FROM",
                     restated_later,
                 ):
                     rule = review([revenue, excise])
@@ -964,7 +965,7 @@ class RevenueEvidenceTests(unittest.TestCase):
                     )
                     unreviewed_filing = review([revenue, excise], (source[0], "later"))
                 with patch(
-                    "app.data_pipeline.revenue.NET_REVENUE_REPORTED_FROM",
+                    "app.data_pipeline.revenue_review.NET_REVENUE_REPORTED_FROM",
                     restated_earlier,
                 ):
                     restated_filing = review([revenue, excise], (source[0], "later"))
@@ -993,7 +994,7 @@ class RevenueEvidenceTests(unittest.TestCase):
         FY2015 from the 10-K of 2018, FY2016 from the 10-Ks of 2017 and 2018, FY2017
         from the 10-K of 2018 (FY2015's earlier filings are confirmed as identical).
         """
-        from app.data_pipeline.revenue import (
+        from app.data_pipeline.revenue_review import (
             NET_OF_EXCISE_FILINGS,
             NET_REVENUE_REPORTED_FROM,
         )
@@ -1013,7 +1014,7 @@ class RevenueEvidenceTests(unittest.TestCase):
 
     def test_pinned_note_uses_the_consolidated_row_before_any_segment_axis(self):
         """Approve a same-filing note total, preserving boundaries against later segment rows."""
-        from app.data_pipeline.revenue import reviewed_disclosure
+        from app.data_pipeline.revenue_review import reviewed_disclosure
         from app.data_pipeline.source_files import sha256
 
         with TemporaryDirectory(prefix="beyondcandles-revenue-note-") as directory:
@@ -1051,8 +1052,8 @@ class RevenueEvidenceTests(unittest.TestCase):
                 }
             }
             with (
-                patch("app.data_pipeline.sec_catalogue.CACHE", root),
-                patch("app.data_pipeline.revenue.REVIEWED_NOTE_TOTALS", pinned),
+                patch("app.data_pipeline.sec_cache.CACHE", root),
+                patch("app.data_pipeline.revenue_review.REVIEWED_NOTE_TOTALS", pinned),
             ):
                 rule = reviewed_disclosure(
                     period, [fact], source, {"R9.htm": reference, "summary": reference}
@@ -1067,7 +1068,7 @@ class RevenueEvidenceTests(unittest.TestCase):
         self,
     ):
         """Reproduce an approval offline; corrupt evidence must leave the published policy intact."""
-        from app.data_pipeline.revenue import review_revenue
+        from app.data_pipeline.revenue_review import review_revenue
         from app.data_pipeline.source_files import sha256
 
         with TemporaryDirectory(prefix="beyondcandles-revenue-test-") as directory:
@@ -1123,27 +1124,28 @@ class RevenueEvidenceTests(unittest.TestCase):
                 history_eligible=True,
             )
             with (
-                patch("app.data_pipeline.revenue.ROOT", root),
+                patch("app.data_pipeline.revenue_review.ROOT", root),
                 patch(
-                    "app.data_pipeline.revenue.SUPPLEMENT_INDEX",
+                    "app.data_pipeline.revenue_review.SUPPLEMENT_INDEX",
                     root / "supplements.json",
                 ),
-                patch("app.data_pipeline.revenue.EVIDENCE_INDEX", index),
-                patch("app.data_pipeline.revenue.RULES_PATH", policy_path),
+                patch("app.data_pipeline.revenue_review.EVIDENCE_INDEX", index),
+                patch("app.data_pipeline.revenue_review.RULES_PATH", policy_path),
                 patch(
-                    "app.data_pipeline.revenue.HISTORY_INDEX",
+                    "app.data_pipeline.revenue_review.HISTORY_INDEX",
                     root / "missing-history.json",
                 ),
-                patch("app.data_pipeline.sec_catalogue.CACHE", root),
+                patch("app.data_pipeline.sec_cache.CACHE", root),
                 patch(
-                    "app.data_pipeline.revenue.identifiers", return_value={"AAPL": {}}
+                    "app.data_pipeline.revenue_review.identifiers",
+                    return_value={"AAPL": {}},
                 ),
                 patch(
-                    "app.data_pipeline.revenue.load_all_sec",
+                    "app.data_pipeline.revenue_review.load_all_sec",
                     return_value=({}, [("AAPL", ({}, {}))]),
                 ),
                 patch(
-                    "app.data_pipeline.revenue.prepare_company_facts",
+                    "app.data_pipeline.revenue_review.prepare_company_facts",
                     return_value=[
                         fact,
                         dict(fact, accession="later", filed=date(2023, 2, 1)),
@@ -1198,7 +1200,10 @@ class RevenueCommandTests(unittest.TestCase):
             with (
                 self.subTest(status=status),
                 patch("sys.argv", ["data_pipeline", "review-revenue"]),
-                patch("app.data_pipeline.revenue.review_revenue", return_value=report),
+                patch(
+                    "app.data_pipeline.revenue_review.review_revenue",
+                    return_value=report,
+                ),
                 redirect_stdout(StringIO()),
             ):
                 self.assertEqual(main(), expected_exit)
