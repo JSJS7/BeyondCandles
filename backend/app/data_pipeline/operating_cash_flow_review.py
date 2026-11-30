@@ -371,89 +371,74 @@ def reviewed_exceptions(fetch=False):
     return document["periods"]
 
 
-def resolve_reviewed_period(task, calendar, reference, positions, current, exceptions):
-    """Resolve a pinned missing component; unknown omissions still require review."""
-    period = task["period"]
-    start, end = period.period_start, period.period_end
-    issuer = period_issuer(task["facts"], start, end, calendar)
-    case = exceptions.get(period_key(issuer, start, end))
-    if not case or case["observed_sha256"] != variants_fingerprint(task["variants"]):
-        return None
-    expected = case["latest_statement"]
-    if (reference["url"], reference["sha256"]) != (expected["url"], expected["sha256"]):
-        return None
-    if not current or any(
-        fact["accession"] != case["latest_accession"] for fact in current
+SCOPE_PROOF_FIELDS = ("scope_disclosure", "complete_filing", "original_instance")
+
+
+def verify_scope_proofs(case):
+    """Check the reviewed evidence that a whole-company amount is not disclosed.
+
+    The original instance must still hold no discontinued operating cash fact, and the
+    scope disclosure must still say that discontinued cash flows are not material.
+    """
+    if not case.get("scope_disclosure") and not (
+        case.get("complete_filing") and case.get("original_instance")
     ):
-        return None
-    if DISCONTINUED_TAG in positions or DISCONTINUED_CASH_TAG in positions:
-        return None
-    continuing = positions.get(CONTINUING_TAG) or positions.get(TOTAL_TAG)
-    if not continuing or continuing["scope"] != "continuing":
-        return None
-    latest_component = source_component(continuing, current, current[0], reference)
-    if latest_component.get("statement_position"):
-        return None
-    latest_fact = latest_component["fact"]
-    if latest_fact["filed"] != str(max(v.filed for v in task["variants"])):
-        return None
+        raise ValueError(
+            "A missing whole-company amount needs reviewed disclosure evidence"
+        )
+    for field in SCOPE_PROOF_FIELDS:
+        proof = case.get(field)
+        if not proof:
+            continue
+        body = verify_reference(proof).read_text(encoding="utf-8")
+        if field == "original_instance":
+            root = ET.fromstring(body)
+            for node in root:
+                name = node.tag.lower()
+                if (
+                    "cash" in name
+                    and "operating" in name
+                    and "discontinued" in name
+                    and node.get("contextRef")
+                    and node.get(XSI + "nil") != "true"
+                ):
+                    raise ValueError(
+                        "A discontinued operating fact requires a new scope review"
+                    )
+        if field == "scope_disclosure":
+            parser = StatementRows()
+            parser.feed(body)
+            text = " ".join(
+                cell for row in parser.rows for cell in row["cells"]
+            ).lower()
+            if not re.search(r"cash flows.{0,120}not material", text):
+                raise ValueError("The reviewed cash-flow scope disclosure changed")
 
-    if case["resolution"] == "continuing_only":
-        if not case.get("scope_disclosure") and not (
-            case.get("complete_filing") and case.get("original_instance")
-        ):
-            raise ValueError(
-                "A missing whole-company amount needs reviewed disclosure evidence"
-            )
-        for field in ("scope_disclosure", "complete_filing", "original_instance"):
-            proof = case.get(field)
-            if proof:
-                body = verify_reference(proof).read_text(encoding="utf-8")
-                if field == "original_instance":
-                    root = ET.fromstring(body)
-                    for node in root:
-                        name = node.tag.lower()
-                        if (
-                            "cash" in name
-                            and "operating" in name
-                            and "discontinued" in name
-                            and node.get("contextRef")
-                            and node.get(XSI + "nil") != "true"
-                        ):
-                            raise ValueError(
-                                "A discontinued operating fact requires a new scope review"
-                            )
-                if field == "scope_disclosure":
-                    parser = StatementRows()
-                    parser.feed(body)
-                    text = " ".join(
-                        cell for row in parser.rows for cell in row["cells"]
-                    ).lower()
-                    if not re.search(r"cash flows.{0,120}not material", text):
-                        raise ValueError(
-                            "The reviewed cash-flow scope disclosure changed"
-                        )
-        return {
-            "scope": "continuing",
-            "observed_sha256": case["observed_sha256"],
-            "components": [latest_component],
-            "value": latest_fact["value"],
-            "calculation": None,
-            "statement": reference,
-            "note": case["note"],
-            "evidence": {
-                field: case[field]
-                for field in (
-                    "scope_disclosure",
-                    "complete_filing",
-                    "original_instance",
-                )
-                if field in case
-            },
-        }
 
-    if case["resolution"] != "reported_zero":
-        raise ValueError("Unsupported operating-cash-flow exception")
+def continuing_only_choice(case, latest_component, latest_fact, reference):
+    """The continuing amount, standing alone after its scope evidence is checked."""
+    verify_scope_proofs(case)
+    return {
+        "scope": "continuing",
+        "observed_sha256": case["observed_sha256"],
+        "components": [latest_component],
+        "value": latest_fact["value"],
+        "calculation": None,
+        "statement": reference,
+        "note": case["note"],
+        "evidence": {
+            field: case[field] for field in SCOPE_PROOF_FIELDS if field in case
+        },
+    }
+
+
+def reported_zero_choice(task, calendar, case, issuer, latest_fact, reference):
+    """The total from an older complete statement that reports a discontinued zero.
+
+    The older statement must show the same continuing amount as the latest one and an
+    explicit zero of discontinued operating cash flow, and it must precede it.
+    """
+    start, end = task["period"].period_start, task["period"].period_end
     previous_reference = case["previous_statement"]
     previous_html = verify_reference(previous_reference).read_text(encoding="utf-8")
     previous_positions, previous_flag = cash_positions(previous_html, end)
@@ -502,6 +487,44 @@ def resolve_reviewed_period(task, calendar, reference, positions, current, excep
         "current_continuing": latest_fact,
         "current_statement": reference,
     }
+
+
+def resolve_reviewed_period(task, calendar, reference, positions, current, exceptions):
+    """Resolve a pinned missing component; unknown omissions still require review.
+
+    A reviewed exception applies only to the statement and the latest filing it saw,
+    whose continuing amount stands alone in the latest report.
+    """
+    period = task["period"]
+    start, end = period.period_start, period.period_end
+    issuer = period_issuer(task["facts"], start, end, calendar)
+    case = exceptions.get(period_key(issuer, start, end))
+    if not case or case["observed_sha256"] != variants_fingerprint(task["variants"]):
+        return None
+    expected = case["latest_statement"]
+    if (reference["url"], reference["sha256"]) != (expected["url"], expected["sha256"]):
+        return None
+    if not current or any(
+        fact["accession"] != case["latest_accession"] for fact in current
+    ):
+        return None
+    if DISCONTINUED_TAG in positions or DISCONTINUED_CASH_TAG in positions:
+        return None
+    continuing = positions.get(CONTINUING_TAG) or positions.get(TOTAL_TAG)
+    if not continuing or continuing["scope"] != "continuing":
+        return None
+    latest_component = source_component(continuing, current, current[0], reference)
+    if latest_component.get("statement_position"):
+        return None
+    latest_fact = latest_component["fact"]
+    if latest_fact["filed"] != str(max(v.filed for v in task["variants"])):
+        return None
+
+    if case["resolution"] == "continuing_only":
+        return continuing_only_choice(case, latest_component, latest_fact, reference)
+    if case["resolution"] != "reported_zero":
+        raise ValueError("Unsupported operating-cash-flow exception")
+    return reported_zero_choice(task, calendar, case, issuer, latest_fact, reference)
 
 
 def statement_choice(task, calendar, entry, reference, current, exceptions):
