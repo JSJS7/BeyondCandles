@@ -5,6 +5,9 @@ daily prices and annual results from SEC filings, a screener of valuation, profi
 ratios, and an annual backtest of those ratios. The data is frozen at 31 Dec 2025. Nothing here is
 investment advice.
 
+**Site:** <https://beyondcandles.pages.dev>, a static copy of the app: no server or database runs
+online (see [Public site](#public-site)).
+
 ## What it does
 
 - **Company page:** search by name or ticker; an Adjusted Close chart with preset periods and a
@@ -40,8 +43,9 @@ The Kaggle publisher declares GPL 3. A few price corrections use a pinned DoltHu
 `post-no-preference/stocks`, declared as CC BY-SA 4.0, and one session published by Nasdaq and Cboe,
 whose terms were not reviewed for redistribution. Rights to publicly display the underlying Yahoo
 data remain unconfirmed, and publishing this code does not establish permission to redistribute the
-datasets. Prices appear only on the charts; the screener and its CSV export show none. Price data
-will be removed at a rights holder's request.
+datasets. Prices appear only on the charts; the screener and its CSV export show none. The site's
+data files hold the daily adjusted closes the charts draw, so they can be downloaded. At a rights
+holder's request the site will be taken offline; copies made by others cannot be withdrawn.
 
 ## Run locally
 
@@ -94,6 +98,14 @@ that compares the rules a review would write with those in `data/`. The exact re
 also needs the raw-data archive, which is not public: the price corrections need their evidence in
 `data/raw/benjaminpo-v81/evidence/`, and a new SEC download includes filings made after the
 snapshot, so it is not guaranteed to give the same values.
+
+## Public site
+
+The site is the same app reading files instead of an API. `export-static` writes every answer the
+app needs from the local API to `frontend/public/data` (about 3,100 files and 370 MB, outside Git
+because they hold the vendor's prices), `npm.cmd run build` builds the app with them, and the result
+is uploaded to Cloudflare Pages. Changing the site means exporting again after a change of data or
+calculations, building and uploading; only changed files are sent.
 
 ## Tests
 

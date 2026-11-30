@@ -110,8 +110,8 @@ data holds plain ratios (0.25 means 25%), rounded to six decimals. A ratio is em
 missing or the result has no meaning, never zero. Price ratios are also empty without a comparable price.
 The median and the 10th and 90th percentiles under each screener criterion are real companies' values.
 The screener's CSV file holds the same values for the companies shown: plain ratios, an empty field for no
-value, and no price columns. The vendor's prices appear only on the company page's chart and are not
-offered for download.
+value, and no price columns. The vendor's prices appear only on the company page's chart; the site's
+data files hold the daily adjusted closes it draws.
 
 | Ratio | Formula | Also empty when |
 |---|---|---|
