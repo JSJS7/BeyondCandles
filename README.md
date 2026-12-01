@@ -59,6 +59,7 @@ PowerShell; on macOS and Linux use `.venv/bin/python` and `npm`.
 
    ```powershell
    py -3.13 -m venv .venv
+   .\.venv\Scripts\python.exe -m pip install pip==26.3
    .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
    .\.venv\Scripts\python.exe -m alembic upgrade head
    ```

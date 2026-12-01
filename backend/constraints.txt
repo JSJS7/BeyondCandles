@@ -1,0 +1,37 @@
+# Exact versions of every package the backend installs, direct and indirect, so that
+# a new environment and CI get the same set as the last tested one. requirements.txt
+# reads this file with -c: a package is installed only if something requires it, so
+# platform-only packages can stay listed (tzdata on Windows, uvloop on Linux).
+# After changing a version, run the tests and check the new set against OSV.
+alembic==1.20.0
+annotated-doc==0.0.5
+annotated-types==0.8.0
+anyio==4.15.1
+click==8.5.0
+fastapi==0.142.2
+h11==0.16.0
+httpcore2==2.13.1
+httptools==0.8.0
+httpx2==2.13.1
+idna==3.20
+Mako==1.4.3
+MarkupSafe==3.0.4
+opentelemetry-api==1.45.2
+psycopg==3.3.6
+psycopg-binary==3.3.6
+pydantic==2.13.5
+pydantic-settings==2.15.0
+pydantic_core==2.46.5
+python-dotenv==1.2.4
+PyYAML==6.0.3
+ruff==0.17.2
+SQLAlchemy==2.1.3
+starlette==1.7.0
+truststore==0.10.5
+typing-inspection==0.4.4
+typing_extensions==4.16.0
+tzdata==2026.5
+uvicorn==0.54.0
+uvloop==0.23.0
+watchfiles==1.3.0
+websockets==17.1
