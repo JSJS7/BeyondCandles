@@ -65,6 +65,7 @@ from app.equity import DEFINITION as EQUITY_DEFINITION
 from app.exact_sums import exact_sum, exact_weighted_sum
 from app.fact_identity import fact_identity, period_issuer
 from app.fiscal_periods import canonical_period, fiscal_rules
+from app.issuers import BERKSHIRE_HATHAWAY_CIK
 from app.metric_history import VERSION_REVIEWS_PATH, company_versions, review_key
 from app.net_income import DEFINITION as NET_INCOME_DEFINITION
 from app.net_income import PARENT_TAG
@@ -553,7 +554,6 @@ def instance_candidates(task, entry):
     ]
 
 
-BERKSHIRE_CIK = "0001067983"
 # Berkshire's 10-Ks for 2015 and 2016 present EPS only per Class A share and tag no
 # Class B fact; the statement's footnote states the Class B amount, which later 10-Ks
 # tag. Approved on 29.10.2026 as that stated amount, cross-checked as Class A / 1,500.
@@ -663,7 +663,10 @@ def review_eps(task, evidence, end):
     An EPS fact missing from the stored facts (or class-specific) is read from the
     filing's original instance and pinned like a statement position.
     """
-    if task.cik == BERKSHIRE_CIK and task.accession in CLASS_B_FOOTNOTE_FILINGS:
+    if (
+        task.cik == BERKSHIRE_HATHAWAY_CIK
+        and task.accession in CLASS_B_FOOTNOTE_FILINGS
+    ):
         return review_berkshire_class_b(task, evidence, end)
     from_instance = needs_eps_instance(task)
     entry = evidence["eps"].get(task.source, {})

@@ -13,6 +13,7 @@ from test_net_income import statement
 
 from app.data_pipeline import operating_cash_flow_review as cash_flow
 from app.data_pipeline import version_reviews
+from app.issuers import BERKSHIRE_HATHAWAY_CIK
 
 END = date(2020, 12, 31)
 
@@ -460,9 +461,9 @@ class BerkshireClassBFootnoteTests(unittest.TestCase):
         )
         task = SimpleNamespace(
             metric="eps_diluted",
-            cik=version_reviews.BERKSHIRE_CIK,
+            cik=BERKSHIRE_HATHAWAY_CIK,
             accession=accession,
-            source=f"{version_reviews.BERKSHIRE_CIK}:{accession}",
+            source=f"{BERKSHIRE_HATHAWAY_CIK}:{accession}",
             start=date(2020, 1, 1),
             end=END,
             filed=date(2021, 2, 27),
