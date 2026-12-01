@@ -54,13 +54,16 @@ reported), *Split-adjusted*, *Series break* (see Growth marker below) and, on ra
   period is mapped to a reviewed line. Banks and exchanges use net revenue, as data services do, and
   fuel companies their sales line. Differences between similar lines up to 5% are accepted. A line a
   company does not show is not calculated to resemble others, and we do not analyse what a company
-  puts in its line. Bank and industrial revenue are not comparable.
+  puts in its line. Bank and industrial revenue are not comparable. Some data services also deduct a
+  bank's provision for credit losses from its revenue (StockAnalysis), so their bank revenue is lower
+  and their P/S and net margin of banks higher.
 - **A changed definition:** we recalculate only when a company itself changed its definition and
   the same calculation reproduces its later restated figures. Otherwise the reported value stays,
   even if the series changes basis.
 - **Net income and EPS:** net income is before preferred dividends and EPS is after them, so net
   income divided by EPS is not always the share count.
-- **EPS:** diluted, or basic where a company reports no diluted figure. Only real changes in share
+- **EPS:** diluted, or basic where a company reports no diluted figure. With several share classes it
+  is the EPS of the listed class (see Share count and units). Only real changes in share
   count restate it, up to 13 Oct 2026, the last date in the vendor's files. It is GAAP, so one-off
   items are included, also the result of discontinued operations (see Known limitations).
 - **Equity:** because it includes preferred equity, it is not common equity. Ratios deduct
@@ -101,7 +104,8 @@ reported), *Split-adjusted*, *Series break* (see Growth marker below) and, on ra
   line (Charles Schwab).
 - **Operating income:** many companies have no such row, including banks. It stays empty where the
   tag holds a sum of segments or an adjusted measure. That list comes from a screen of row labels, so
-  a sum of segments under a plain label can remain.
+  a sum of segments under a plain label can remain. Data services often show an operating income
+  before one-off charges, so their operating margin can be much higher (Coca-Cola 2024 on StockAnalysis).
 
 ## Ratios
 
@@ -165,7 +169,7 @@ data files hold the daily adjusted closes it draws.
   Unit counts are the weighted averages each annual report states, for companies whose units exceed 5%
   of the share count; the ratios are marked *Exchangeable units*. Ordinary minority stakes in
   subsidiaries follow the usual convention of market value over consolidated revenue.
-- **Common equity:** equity minus preferred stock, as analysis sites deduct it. The preferred value comes from
+- **Common equity:** equity minus preferred stock, as GuruFocus deducts it. The preferred value comes from
   the preferred stock tags, else from the preferred stock column of the statement of changes in equity in the
   period's first annual report; a zero balance is not a value, and a value that looks like par value or a
   scale error is dropped. Without a usable value nothing is deducted only if preferred dividends are absent
@@ -174,7 +178,8 @@ data files hold the daily adjusted closes it draws.
   while the year's preferred dividends are still deducted from net income, as in EPS. Stock already in the
   diluted share count as converted, and a subsidiary's stock already outside net income and common equity,
   are not deducted. Common equity excludes noncontrolling interests; some data services count them, so their
-  P/B is lower and their ROE differs where such stakes are large.
+  P/B is lower and their ROE differs where such stakes are large. Others keep preferred stock in equity at
+  some companies (StockAnalysis at JPMorgan), so their P/B and ROE are lower there.
 - **Growth marker:** when the table's series implies a change more than 5% away from the report's own,
   or a value changes sign between the sources, the row is marked as a break in the series. The company
   page uses the same rule for all five reviewed measures and shows the change as one report states it;
@@ -373,6 +378,7 @@ company by company. Years are fiscal years as each company reports them.
 
 | Company | What differs |
 |---|---|
+| Alphabet, Visa, KKR, Berkshire Hathaway | EPS of the listed class: Class A for Alphabet and Visa; KKR's listed common units, then its Class A and common stock; per Class B share for Berkshire Hathaway, basic because no diluted figure is reported |
 | Blackstone 2015, 2016, 2018 | Basic common units, because the diluted count of those years includes units whose holders are outside equity; its diluted count in other years excludes them |
 | Mastercard, Alphabet from 2024, Meta, Comcast, Accenture, CME Group, Nike from 2016, Regeneron, UPS, Charles Schwab 2020–2023 | No cover total for all classes; P/B and P/S use the weighted average |
 | Quanta Services 2017–2018, Broadcom fiscal 2016, BlackRock 2025 | No tagged cover count; P/B and P/S use the weighted average (BlackRock 2025 only on the company page: its annual report comes after the screener's last date) |
