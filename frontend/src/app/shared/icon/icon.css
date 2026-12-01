@@ -13,3 +13,9 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+
+/* A logo drawn as one filled shape, such as GitHub's mark, in the colour of the text. */
+.filled-icon {
+  fill: currentColor;
+  stroke: none;
+}

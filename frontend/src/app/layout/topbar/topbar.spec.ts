@@ -346,4 +346,16 @@ describe('Topbar', () => {
     expect(localStorage.getItem('beyondcandles-theme')).toBe(expectedTheme);
     expect(button.getAttribute('aria-label')).toBe(`Switch to ${previousTheme} mode`);
   });
+
+  // The link leaves the site, so it opens a new tab without giving that tab access to this one.
+  it('links to the source code on GitHub in a new tab', () => {
+    http.expectOne(catalogueUrl).flush(catalogue);
+    const link: HTMLAnchorElement = fixture.nativeElement.querySelector('.repository-link');
+
+    expect(link.href).toBe('https://github.com/JSJS7/BeyondCandles');
+    expect(link.target).toBe('_blank');
+    expect(link.rel).toBe('noopener noreferrer');
+    expect(link.getAttribute('aria-label')).toBe('Source code on GitHub (opens in a new tab)');
+    expect(link.querySelector('svg')).not.toBeNull();
+  });
 });

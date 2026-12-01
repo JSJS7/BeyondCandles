@@ -149,6 +149,25 @@
   gap: var(--bc-space-m);
 }
 
+/* The same square as the theme button beside it, as a link to the source code. */
+.repository-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--bc-control-height);
+  height: var(--bc-control-height);
+  border: 1px solid var(--bc-rule);
+  border-radius: var(--bc-radius-control);
+  background: var(--bc-subtle);
+  color: var(--bc-primary);
+  font-size: var(--bc-text-title);
+  text-decoration: none;
+}
+
+.repository-link:hover {
+  background: var(--bc-border);
+}
+
 /* The icon sits in the middle of the square. */
 .theme-button {
   display: flex;

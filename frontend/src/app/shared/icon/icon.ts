@@ -1,6 +1,7 @@
 import { Component, input } from '@angular/core';
 
-export type IconName = 'search' | 'filter' | 'history' | 'sun' | 'moon' | 'close' | 'menu';
+export type IconName =
+  'search' | 'filter' | 'history' | 'sun' | 'moon' | 'close' | 'menu' | 'github';
 
 /**
  * A drawn icon in the colour of the text around it, as big as its font size.

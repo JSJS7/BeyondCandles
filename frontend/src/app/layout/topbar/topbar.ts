@@ -14,6 +14,7 @@ import { LoadState } from '../../models/load-state';
 import { Stock } from '../../models/stock';
 import { exchangeName } from '../../shared/exchange-name';
 import { Icon } from '../../shared/icon/icon';
+import { REPOSITORY_URL } from '../../shared/links';
 import { StockService } from '../../services/stock.service';
 import { ThemeService } from '../../services/theme.service';
 import { matchRank } from '../../shared/search-match';
@@ -37,6 +38,7 @@ export class Topbar implements OnInit {
   readonly menuRequested = output<HTMLElement>();
   readonly theme = inject(ThemeService);
   readonly exchangeLabel = exchangeName;
+  readonly repositoryUrl = REPOSITORY_URL;
 
   readonly searchQuery = signal('');
   readonly searchResultsOpen = signal(false);
