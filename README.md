@@ -5,8 +5,8 @@ daily prices and annual results from SEC filings, a screener of valuation, profi
 ratios, and an annual backtest of those ratios. The data is frozen at 31 Dec 2025. Nothing here is
 investment advice.
 
-**Site:** <https://beyondcandles.app-preview.workers.dev>, a static copy of the app: no server or database runs
-online (see [Public site](#public-site)).
+**Site:** <https://beyondcandles.app-preview.workers.dev>, a static copy of the app: no server or
+database runs online (see [Public site](#public-site)).
 
 ## What it does
 
@@ -105,7 +105,8 @@ snapshot, so it is not guaranteed to give the same values.
 The site is the same app reading files instead of an API. `export-static` writes every answer the
 app needs from the local API to `frontend/public/data` (about 3,100 files and 370 MB, outside Git
 because they hold the vendor's prices), `npm.cmd run build` builds the app with them, and the result
-is uploaded as static assets of a Cloudflare Worker. Changing the site means exporting again after a change of data or
+is uploaded as static assets of a Cloudflare Worker, with the licenses of the bundled libraries in
+`3rdpartylicenses.txt`. Changing the site means exporting again after a change of data or
 calculations, building and uploading; only changed files are sent.
 
 ## Tests
